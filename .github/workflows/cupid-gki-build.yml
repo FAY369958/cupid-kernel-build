@@ -319,18 +319,22 @@ jobs:
           echo "===== PACKAGED MODULE INVENTORY =====" | tee "$REPORT/module-inventory.txt"
           find "$PACKAGE/modules" -type f -name '*.ko' -printf '%f %p\n' | sort | tee -a "$REPORT/module-inventory.txt"
           find "$PACKAGE" -type f -printf '%P %s bytes\n' | sort | tee "$REPORT/package-files.txt"
-      - name: Package recovery-flashable driver zip
+      - name: Package recovery-flashable kernel zip
         if: success()
         shell: bash
         run: |
           set -euo pipefail
           REPORT="$RUNNER_TEMP/cupid-build-report"
-          KO="$REPORT/kernel-package/modules/qca6490.ko"
-          test -s "$KO"
-          # 只把 Wi-Fi 驱动做成 recovery 刷机包; 不自动刷 boot/vendor_boot,
-          # 因为本仓库编出的内核版本串与真机原厂内核不同。
+          PKG="$REPORT/kernel-package"
+          test -s "$PKG/boot-images/boot.img"
+          test -s "$PKG/boot-images/vendor_boot.img"
+          test -s "$PKG/modules/qca6490.ko"
+          # 完整内核刷机包: boot.img + vendor_boot.img + 监听注入版 Wi-Fi 驱动
           bash "$GITHUB_WORKSPACE/recovery/mk-recovery-zip.sh" \
-            "$KO" "$REPORT/cupid-qca6490-monitor-inject-recovery.zip"
+            "$PKG/boot-images/boot.img" \
+            "$PKG/boot-images/vendor_boot.img" \
+            "$PKG/modules/qca6490.ko" \
+            "$REPORT/cupid-kernel-monitor-inject-recovery.zip"
 
       - name: Upload Cupid GKI build artifacts
         if: always()
