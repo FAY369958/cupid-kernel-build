@@ -1,0 +1,140 @@
+name: Cupid kernel source sync test
+
+on:
+  workflow_dispatch:
+    inputs:
+      min_free_gb:
+        description: "Stop syncing if free runner disk space falls below this many GiB"
+        required: true
+        default: "15"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  source-sync:
+    name: Shallow, sequential source sync (no build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout manifest and workflow
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Inspect initial disk space
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "===== INITIAL DISK ====="
+          df -h "$GITHUB_WORKSPACE"
+          FREE_KB=$(df -Pk "$GITHUB_WORKSPACE" | awk 'NR==2 {print $4}')
+          MIN_KB=$((${{ inputs.min_free_gb }} * 1024 * 1024))
+          if [ "$FREE_KB" -lt "$MIN_KB" ]; then
+            echo "::error::Not enough free disk space to start safely."
+            exit 1
+          fi
+
+      - name: Install Repo launcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/bin"
+          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/bin/repo"
+          chmod a+rx "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          "$HOME/bin/repo" version
+
+      - name: Initialize shallow manifest workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/cupid-source"
+          cd "$RUNNER_TEMP/cupid-source"
+          repo init \
+            -u "https://github.com/$GITHUB_REPOSITORY.git" \
+            -b "$GITHUB_REF_NAME" \
+            -m manifest/pinned-default.xml \
+            --depth=1 \
+            --no-repo-verify
+
+      - name: Sync projects one at a time with disk guard
+        shell: bash
+        env:
+          MIN_FREE_GB: ${{ inputs.min_free_gb }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/cupid-source"
+          MANIFEST="$GITHUB_WORKSPACE/manifest/pinned-default.xml"
+          python3 - "$MANIFEST" "$MIN_FREE_GB" <<'PY'
+          import os
+          import subprocess
+          import sys
+          import xml.etree.ElementTree as ET
+
+          manifest, minimum_gb = sys.argv[1], int(sys.argv[2])
+          root = ET.parse(manifest).getroot()
+          projects = root.findall("project")
+          minimum_kb = minimum_gb * 1024 * 1024
+
+          def free_kb():
+              out = subprocess.check_output(
+                  ["df", "-Pk", os.environ["RUNNER_TEMP"]],
+                  text=True
+              ).splitlines()[1]
+              return int(out.split()[3])
+
+          print(f"Manifest projects: {len(projects)}", flush=True)
+          for index, project in enumerate(projects, 1):
+              path = project.get("path") or project.get("name")
+              free = free_kb()
+              print(
+                  f"===== [{index}/{len(projects)}] {path}; free={free / 1048576:.1f} GiB =====",
+                  flush=True
+              )
+              if free < minimum_kb:
+                  raise SystemExit(
+                      f"STOP: free disk below safety threshold ({minimum_gb} GiB)"
+                  )
+
+              command = [
+                  "repo", "sync", "-j1", "--fail-fast", "--no-tags",
+                  "--optimized-fetch", "--prune", "--force-sync", path
+              ]
+              subprocess.run(command, check=True)
+
+              free = free_kb()
+              print(f"Free disk after {path}: {free / 1048576:.1f} GiB", flush=True)
+              if free < minimum_kb:
+                  raise SystemExit(
+                      f"STOP: free disk below safety threshold ({minimum_gb} GiB)"
+                  )
+
+          print("PASS: all manifest projects synced.", flush=True)
+          PY
+
+      - name: Verify project checkout count and report disk
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/cupid-source"
+          echo "===== PROJECT COUNT ====="
+          repo list | tee "$RUNNER_TEMP/repo-list.txt"
+          echo "===== FINAL DISK ====="
+          df -h "$RUNNER_TEMP"
+          echo "===== WORKSPACE SIZES ====="
+          du -sh "$RUNNER_TEMP/cupid-source" "$RUNNER_TEMP/cupid-source/.repo" 2>/dev/null || true
+          echo "===== SYNC RESULT ====="
+          echo "Source synchronization completed. No kernel compilation was run."
+
+      - name: Upload sync report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cupid-source-sync-report
+          path: |
+            ${{ runner.temp }}/repo-list.txt
+          if-no-files-found: ignore
+          retention-days: 7
