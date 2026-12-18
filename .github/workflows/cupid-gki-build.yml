@@ -144,6 +144,7 @@ jobs:
           set -euo pipefail
           ROOT="$RUNNER_TEMP/cupid-source"
           PRODUCT="$ROOT/out/target/product/cupid"
+          KERNEL_DIST="$ROOT/out/msm-kernel-cupid/gki_kernel/dist"
           REPORT="$RUNNER_TEMP/cupid-build-report"
           PACKAGE="$REPORT/kernel-package"
           mkdir -p "$REPORT" "$PACKAGE/modules" "$PACKAGE/dtbs"
@@ -159,9 +160,9 @@ jobs:
             echo "===== CONFIG FILES ====="
             find "$ROOT/out" -type f -name .config -print 2>/dev/null
           } | tee "$REPORT/build-report.txt"
-          IMAGE="$(find "$PRODUCT" -type f \( -name Image.gz -o -name Image \) -print -quit 2>/dev/null || true)"
+          IMAGE="$(find "$KERNEL_DIST" -maxdepth 1 -type f \( -name Image.lz4 -o -name Image.gz -o -name Image \) -print -quit 2>/dev/null || true)"
           if [ -z "$IMAGE" ]; then
-            echo "::error::Kernel Image/Image.gz not found in actual Cupid product output tree."
+            echo "::error::Kernel Image/Image.lz4/Image.gz not found in Cupid GKI kernel dist output."
             exit 1
           fi
           cp "$IMAGE" "$PACKAGE/$(basename "$IMAGE")"
