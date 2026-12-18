@@ -105,6 +105,28 @@ jobs:
           print("PASS: all pinned manifest projects synced.", flush=True)
           PY
 
+      - name: Apply monitor raw-TX patch to qcacld
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC="$RUNNER_TEMP/cupid-source"
+          QCACLD="$SRC/vendor/qcom/opensource/wlan/qcacld-3.0"
+          PATCH_FILE="$GITHUB_WORKSPACE/patches/0001-monitor-raw-tx.patch"
+          test -f "$PATCH_FILE"
+          test -f "$QCACLD/core/hdd/src/wlan_hdd_main.c"
+          # The injection code only exists when monitor mode support is compiled in.
+          grep -q 'CONFIG_FEATURE_MONITOR_MODE_SUPPORT := y' "$QCACLD/configs/default_defconfig"
+          grep -q 'include $(WLAN_ROOT)/configs/default_defconfig' "$QCACLD/configs/qca6490_defconfig"
+          cd "$QCACLD"
+          git apply -p1 --check "$PATCH_FILE"
+          git apply -p1 "$PATCH_FILE"
+          grep -q 'hdd_mon_hard_start_xmit' core/hdd/src/wlan_hdd_main.c
+          grep -q 'htt_cmn_pkt_type_raw' core/hdd/src/wlan_hdd_main.c
+          grep -q 'cdp_tx_send_exc' core/hdd/src/wlan_hdd_main.c
+          grep -q '\.ndo_start_xmit = hdd_mon_hard_start_xmit' core/hdd/src/wlan_hdd_main.c
+          git --no-pager diff --stat
+          echo "PASS: monitor raw-TX patch applied; FEATURE_MONITOR_MODE_SUPPORT is enabled for qca6490."
+
       - name: Set Cupid boot image header to the inspected v4 layout
         shell: bash
         run: |
@@ -261,6 +283,12 @@ jobs:
           done < <(find "$PRODUCT" -type d -path '*/qcacld-3.0/.qca6490' -prune -o -type f \( -name '*.dtb' -o -name '*.dtbo' \) -print0)
           QCA_MODULE="$PRODUCT/obj/DLKM_OBJ/vendor/qcom/opensource/wlan/qcacld-3.0/.qca6490/qca6490.ko"
           if [ ! -s "$QCA_MODULE" ]; then echo "::error::Cupid QCA6490 module was not built at $QCA_MODULE."; exit 1; fi
+          # Fail fast if the monitor raw-TX code did not survive compilation/LTO.
+          if ! strings "$QCA_MODULE" | grep -q 'failed to switch vdev to raw tx encap'; then
+            echo "::error::Patched monitor raw-TX code is missing from the built qca6490.ko."
+            exit 1
+          fi
+          echo "PASS: monitor raw-TX injection code is present in the built qca6490.ko."
           QCA_PACKAGED="$PACKAGE/modules/qca6490.ko"
           install -D "$QCA_MODULE" "$QCA_PACKAGED"
           QCA_UNSTRIPPED_SIZE="$(stat -c %s "$QCA_PACKAGED")"

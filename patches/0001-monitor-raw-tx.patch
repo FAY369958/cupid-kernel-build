@@ -1,0 +1,182 @@
+From af85042e159b58266efd964ab0672383637e9a8f Mon Sep 17 00:00:00 2001
+From: dev <dev@local>
+Date: Fri, 18 Dec 2026 23:33:45 +0800
+Subject: [PATCH] qcacld: add monitor-mode raw TX injection for QCA6490
+
+Port of the POCO F5 (marble) monitor raw-TX patch to the Xiaomi 12 (cupid)
+qcacld tree:
+
+- __hdd_mon_open(): switch the monitor vdev to htt_cmn_pkt_type_raw and
+  bring the netdev carrier/queues up, otherwise the stack drops frames
+  before ndo_start_xmit is ever called.
+- Add hdd_mon_hard_start_xmit(): strip the radiotap header and hand the
+  bare 802.11 frame to cdp_tx_send_exc() with peer 0xffff, tid 0.
+- Borrow the STA vdev id when STA+monitor concurrency is active, because
+  firmware will not transmit frames queued on a MONITOR vdev.
+---
+ core/hdd/src/wlan_hdd_main.c | 134 ++++++++++++++++++++++++++++++++++-
+ 1 file changed, 133 insertions(+), 1 deletion(-)
+
+diff --git a/core/hdd/src/wlan_hdd_main.c b/core/hdd/src/wlan_hdd_main.c
+index 13daa60..0dce052 100644
+--- a/core/hdd/src/wlan_hdd_main.c
++++ b/core/hdd/src/wlan_hdd_main.c
+@@ -201,6 +201,7 @@
+ #include "wlan_cm_roam_api.h"
+ #include "wlan_cm_roam_ucfg_api.h"
+ #include <cdp_txrx_ctrl.h>
++#include <cdp_txrx_cmn.h>
+ #include "qdf_lock.h"
+ #include "wlan_hdd_thermal.h"
+ #include "osif_cm_util.h"
+@@ -3075,6 +3076,25 @@ static int __hdd_mon_open(struct net_device *dev)
+ 						 PLD_BUS_WIDTH_VERY_HIGH);
+ 	}
+ 
++	if (!ret) {
++		cdp_config_param_type vdev_param = {0};
++		ol_txrx_soc_handle soc = cds_get_context(QDF_MODULE_ID_SOC);
++
++		/*
++		 * dp_tx_send_exception() 按 vdev 的 tx_encap_type 选择发送路径,
++		 * monitor vdev 必须切到 raw 封装, 注入帧才按原始 802.11 帧处理
++		 */
++		vdev_param.cdp_vdev_param_tx_encap = htt_cmn_pkt_type_raw;
++		if (soc && cdp_txrx_set_vdev_param(soc, adapter->vdev_id,
++						   CDP_TX_ENCAP_TYPE,
++						   vdev_param))
++			hdd_err("mon: failed to switch vdev to raw tx encap");
++
++		/* 没有 carrier 时网络栈在 ndo_start_xmit 之前就把帧丢掉 */
++		netif_carrier_on(dev);
++		netif_tx_start_all_queues(dev);
++	}
++
+ 	return ret;
+ }
+ 
+@@ -5710,11 +5730,123 @@ static const struct net_device_ops wlan_drv_ops = {
+ };
+ 
+ #ifdef FEATURE_MONITOR_MODE_SUPPORT
+-/* Monitor mode net_device_ops, doesnot Tx and most of operations. */
++/*
++ * HTT_INVALID_PEER / HTT_TX_EXT_TID_INVALID 在 fw-api/fw/htt_common.h,
++ * 不在 HDD 的 include 路径里, 这里本地定义
++ */
++#define HDD_MON_TX_PEER_ID_INVALID 0xffff
++/*
++ * TID 必须是有效值: HTT_TX_EXT_TID_INVALID(31) 会被
++ * dp_tx_send_msdu_single() 当作 tid_stats 数组下标, 越界触发 UBSAN trap
++ */
++#define HDD_MON_TX_TID_BEST_EFFORT 0
++
++/*
++ * <net/ieee80211_radiotap.h> 不能直接包含: qcacld 的
++ * cds_ieee80211_common_i.h 把 IEEE80211_CHAN_* 定义成宏, 与同名枚举冲突。
++ * 只需要固定长度的 radiotap 头前部, 本地镜像一份。
++ */
++struct hdd_mon_radiotap_hdr {
++	uint8_t it_version;
++	uint8_t it_pad;
++	__le16 it_len;
++	__le32 it_present;
++} __packed;
++
++/**
++ * hdd_mon_hard_start_xmit() - monitor netdev 的发送函数
++ * @skb: radiotap 头 + 裸 802.11 帧
++ * @dev: monitor net_device (ARPHRD_IEEE80211_RADIOTAP)
++ *
++ * 原厂 wlan_mon_drv_ops 没有 .ndo_start_xmit, 内核在驱动看到帧之前就丢弃。
++ * 这里剥掉 radiotap 头, 把裸 802.11 帧送进 datapath 的 exception 路径。
++ *
++ * Return: 总是 NETDEV_TX_OK; 失败时释放 skb 并累加 tx_dropped。
++ */
++static netdev_tx_t hdd_mon_hard_start_xmit(struct sk_buff *skb,
++					   struct net_device *dev)
++{
++	struct hdd_adapter *adapter = WLAN_HDD_GET_PRIV_PTR(dev);
++	struct hdd_context *hdd_ctx;
++	struct hdd_adapter *sta_adapter;
++	uint8_t tx_vdev_id;
++	struct cdp_tx_exception_metadata tx_exc_meta = {0};
++	struct hdd_mon_radiotap_hdr *rtap;
++	ol_txrx_soc_handle soc;
++	uint32_t tx_len;
++	uint16_t rtap_len;
++
++	soc = cds_get_context(QDF_MODULE_ID_SOC);
++	if (!soc || !adapter)
++		goto drop;
++
++	if (skb->len < sizeof(*rtap))
++		goto drop;
++
++	rtap = (struct hdd_mon_radiotap_hdr *)skb->data;
++	if (rtap->it_version)
++		goto drop;
++
++	rtap_len = le16_to_cpu(rtap->it_len);
++	if (rtap_len < sizeof(*rtap) || rtap_len >= skb->len)
++		goto drop;
++
++	/* datapath 会原地改写头部, 需要一份私有副本 */
++	if (skb_shared(skb) || skb_cloned(skb)) {
++		struct sk_buff *nskb = skb_unshare(skb, GFP_ATOMIC);
++
++		if (!nskb) {
++			/* skb_unshare() 失败时已释放原 skb */
++			dev->stats.tx_dropped++;
++			return NETDEV_TX_OK;
++		}
++		skb = nskb;
++	}
++
++	skb_pull(skb, rtap_len);
++	tx_len = skb->len;
++
++	/*
++	 * 固件不会从 MONITOR 类型的 vdev 把帧发到空口(能入队但不上空口)。
++	 * STA+monitor 并发时借用真实 STA 的 vdev_id 发送。
++	 */
++	tx_vdev_id = adapter->vdev_id;
++	hdd_ctx = WLAN_HDD_GET_CTX(adapter);
++	if (hdd_ctx) {
++		sta_adapter = hdd_get_adapter(hdd_ctx, QDF_STA_MODE);
++		if (sta_adapter)
++			tx_vdev_id = sta_adapter->vdev_id;
++	}
++
++	tx_exc_meta.peer_id = HDD_MON_TX_PEER_ID_INVALID;
++	tx_exc_meta.tid = HDD_MON_TX_TID_BEST_EFFORT;
++	tx_exc_meta.tx_encap_type = htt_cmn_pkt_type_raw;
++	tx_exc_meta.sec_type = cdp_sec_type_none;
++
++	/* 返回非 NULL 表示 datapath 没有接管这个 buffer */
++	if (cdp_tx_send_exc(soc, tx_vdev_id, (qdf_nbuf_t)skb,
++			    &tx_exc_meta))
++		goto drop;
++
++	dev->stats.tx_packets++;
++	dev->stats.tx_bytes += tx_len;
++	netif_trans_update(dev);
++
++	return NETDEV_TX_OK;
++
++drop:
++	dev->stats.tx_dropped++;
++	kfree_skb(skb);
++
++	return NETDEV_TX_OK;
++}
++
++/* Monitor mode net_device_ops; 注入帧走 raw exception 路径 */
+ static const struct net_device_ops wlan_mon_drv_ops = {
+ 	.ndo_open = hdd_mon_open,
+ 	.ndo_stop = hdd_stop,
+ 	.ndo_get_stats = hdd_get_stats,
++	.ndo_start_xmit = hdd_mon_hard_start_xmit,
+ };
+ 
+ /**
