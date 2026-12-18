@@ -1,10 +1,9 @@
 name: Cupid GKI kernel build
 
 on:
+  # 只保留手动触发: 修改本文件或补丁不应自动开始一次完整内核编译。
+  # 需要构建时在 Actions 页面点 Run workflow。
   workflow_dispatch:
-  push:
-    paths:
-      - ".github/workflows/cupid-gki-build.yml"
 
 permissions:
   contents: read
@@ -320,6 +319,19 @@ jobs:
           echo "===== PACKAGED MODULE INVENTORY =====" | tee "$REPORT/module-inventory.txt"
           find "$PACKAGE/modules" -type f -name '*.ko' -printf '%f %p\n' | sort | tee -a "$REPORT/module-inventory.txt"
           find "$PACKAGE" -type f -printf '%P %s bytes\n' | sort | tee "$REPORT/package-files.txt"
+      - name: Package recovery-flashable driver zip
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          REPORT="$RUNNER_TEMP/cupid-build-report"
+          KO="$REPORT/kernel-package/modules/qca6490.ko"
+          test -s "$KO"
+          # 只把 Wi-Fi 驱动做成 recovery 刷机包; 不自动刷 boot/vendor_boot,
+          # 因为本仓库编出的内核版本串与真机原厂内核不同。
+          bash "$GITHUB_WORKSPACE/recovery/mk-recovery-zip.sh" \
+            "$KO" "$REPORT/cupid-qca6490-monitor-inject-recovery.zip"
+
       - name: Upload Cupid GKI build artifacts
         if: always()
         uses: actions/upload-artifact@v4

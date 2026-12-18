@@ -1,0 +1,127 @@
+#!/sbin/sh
+# cupid QCA6490 monitor + raw TX 注入驱动 - recovery 安装脚本
+# 只替换 vendor_dlkm 里的 qca_cld3_qca6490.ko, 不碰 boot / vendor_boot / vbmeta。
+OUTFD="$2"
+ZIPFILE="$3"
+
+ui_print() {
+    echo "ui_print $1" >&"$OUTFD" 2>/dev/null || echo "$1"
+    echo "ui_print" >&"$OUTFD" 2>/dev/null
+}
+
+ui_print "----------------------------------------"
+ui_print " cupid QCA6490 监听+注入驱动"
+ui_print " 仅替换 Wi-Fi 驱动, 不写内核分区"
+ui_print "----------------------------------------"
+
+TMP=/tmp/cupid-mon
+rm -rf "$TMP"
+mkdir -p "$TMP"
+
+unzip -o "$ZIPFILE" "modules/*" -d "$TMP" >/dev/null 2>&1 || \
+    busybox unzip -o "$ZIPFILE" "modules/*" -d "$TMP" >/dev/null 2>&1 || \
+    { ui_print "!! 解压失败"; exit 1; }
+
+cd "$TMP/modules" || exit 1
+[ -f qca_cld3_qca6490.ko ] || { ui_print "!! 包内缺少驱动文件"; exit 1; }
+
+if command -v sha256sum >/dev/null 2>&1 && [ -f sha256sums.txt ]; then
+    ui_print "校验驱动完整性..."
+    sha256sum -c sha256sums.txt >/dev/null 2>&1 || {
+        ui_print "!! 校验失败, 未写任何分区"
+        exit 1
+    }
+fi
+
+SLOT=$(getprop ro.boot.slot_suffix)
+[ -n "$SLOT" ] || SLOT=_a
+ui_print "当前槽位: $SLOT"
+
+# 逻辑分区可能还没映射
+SUPER=""
+for s in /dev/block/by-name/super /dev/block/bootdevice/by-name/super; do
+    [ -e "$s" ] && { SUPER="$s"; break; }
+done
+if [ -n "$SUPER" ] && command -v lptools >/dev/null 2>&1; then
+    if [ ! -e "/dev/block/mapper/vendor_dlkm${SLOT}" ]; then
+        lptools map "$SUPER" "vendor_dlkm${SLOT}" >/dev/null 2>&1
+    fi
+fi
+
+MODDIR=""
+for d in /vendor_dlkm/lib/modules /vendor/lib/modules; do
+    [ -d "$d" ] && { MODDIR="$d"; break; }
+done
+
+if [ -z "$MODDIR" ]; then
+    for src in "/dev/block/mapper/vendor_dlkm${SLOT}" \
+               "/dev/block/by-name/vendor_dlkm${SLOT}" \
+               "/dev/block/mapper/vendor_dlkm"; do
+        [ -e "$src" ] || continue
+        mkdir -p /vendor_dlkm
+        if mount -o rw "$src" /vendor_dlkm 2>/dev/null; then
+            MODDIR=/vendor_dlkm/lib/modules
+            ui_print "已挂载 $src -> /vendor_dlkm"
+            break
+        fi
+    done
+fi
+
+[ -n "$MODDIR" ] && [ -d "$MODDIR" ] || {
+    ui_print "!! 找不到 vendor_dlkm 模块目录, 未做任何修改"
+    exit 1
+}
+
+NAME=""
+for n in qca_cld3_qca6490.ko qca6490.ko; do
+    [ -f "$MODDIR/$n" ] && { NAME="$n"; break; }
+done
+[ -n "$NAME" ] || {
+    ui_print "!! $MODDIR 下没有 qca_cld3_qca6490.ko, 中止"
+    exit 1
+}
+TARGET="$MODDIR/$NAME"
+ui_print "目标: $TARGET"
+
+# 备份原厂驱动, 只备份一次, 避免把补丁版当成原厂存起来
+BACKUP_DIR=/sdcard/cupid-backup
+mkdir -p "$BACKUP_DIR" 2>/dev/null
+if [ ! -w "$BACKUP_DIR" ]; then
+    BACKUP_DIR=/tmp/cupid-driver-backup
+    mkdir -p "$BACKUP_DIR"
+fi
+BACKUP="$BACKUP_DIR/qca_cld3_qca6490.ko.stock"
+if [ ! -f "$BACKUP" ]; then
+    if cp "$TARGET" "$BACKUP" 2>/dev/null; then
+        ui_print "原厂驱动已备份到 $BACKUP"
+    else
+        ui_print "!! 无法备份原厂驱动, 为安全起见不继续"
+        exit 1
+    fi
+else
+    ui_print "已有原厂备份: $BACKUP"
+fi
+
+if cp "$TMP/modules/qca_cld3_qca6490.ko" "$TARGET"; then
+    chmod 644 "$TARGET" 2>/dev/null
+    chown 0:0 "$TARGET" 2>/dev/null
+    command -v restorecon >/dev/null 2>&1 && restorecon "$TARGET" 2>/dev/null
+    sync
+    ui_print "已写入补丁驱动"
+else
+    ui_print "!! 写入失败(分区只读或 verity 未关闭)"
+    ui_print "!! 分区未被修改, 可直接重启"
+    exit 1
+fi
+
+NEWSZ=$(wc -c < "$TMP/modules/qca_cld3_qca6490.ko")
+ONDISK=$(wc -c < "$TARGET")
+if [ "$NEWSZ" != "$ONDISK" ]; then
+    ui_print "!! 写入后大小不一致, 请用备份还原"
+    exit 1
+fi
+
+ui_print "----------------------------------------"
+ui_print "完成. 重启后 Wi-Fi 即为监听+注入版"
+ui_print "回滚: 把 $BACKUP 写回 $TARGET"
+ui_print "----------------------------------------"
