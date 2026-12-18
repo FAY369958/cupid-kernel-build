@@ -147,7 +147,7 @@ jobs:
           KERNEL_DIST="$ROOT/out/msm-kernel-cupid/gki_kernel/dist"
           REPORT="$RUNNER_TEMP/cupid-build-report"
           PACKAGE="$REPORT/kernel-package"
-          mkdir -p "$REPORT" "$PACKAGE/modules" "$PACKAGE/dtbs"
+          mkdir -p "$REPORT" "$PACKAGE/modules" "$PACKAGE/dtbs" "$REPORT/configs"
           {
             echo "Cupid GKI build command returned successfully."
             echo "UTC: $(date -u +%FT%TZ)"
@@ -159,6 +159,8 @@ jobs:
             fi
             echo "===== CONFIG FILES ====="
             find "$ROOT/out" -type f -name .config -print 2>/dev/null
+            echo "===== KERNEL RELEASE ====="
+            if [ -f "$ROOT/out/msm-kernel-cupid/gki_kernel/common/include/config/kernel.release" ]; then cat "$ROOT/out/msm-kernel-cupid/gki_kernel/common/include/config/kernel.release"; fi
           } | tee "$REPORT/build-report.txt"
           IMAGE="$(find "$KERNEL_DIST" -maxdepth 1 -type f \( -name Image.lz4 -o -name Image.gz -o -name Image \) -print -quit 2>/dev/null || true)"
           if [ -z "$IMAGE" ]; then
@@ -168,6 +170,11 @@ jobs:
           cp "$IMAGE" "$PACKAGE/$(basename "$IMAGE")"
           find "$PRODUCT" -type f -name '*.ko' -exec cp --parents {} "$PACKAGE/modules/" \;
           find "$PRODUCT" -type f \( -name '*.dtb' -o -name '*.dtbo' \) -exec cp --parents {} "$PACKAGE/dtbs/" \;
+          QCA_MODULE="$(find "$PRODUCT" -type f -path '*/qcacld-3.0/.qca6490/qca6490.ko' -print -quit)"
+          if [ -z "$QCA_MODULE" ]; then echo "::error::Cupid QCA6490 module was not built."; exit 1; fi
+          QCA_PACKAGED="$PACKAGE/modules/${QCA_MODULE#"$PRODUCT/"}"
+          test -s "$QCA_PACKAGED"
+          echo "PASS: QCA6490 module included: $QCA_PACKAGED ($(stat -c %s "$QCA_PACKAGED") bytes)"
           echo "PASS: kernel image found and packaged: $IMAGE"
           find "$PACKAGE" -type f -printf '%P %s bytes\n' | sort | tee "$REPORT/package-files.txt"
       - name: Upload Cupid GKI build artifacts
@@ -179,4 +186,5 @@ jobs:
             ${{ runner.temp }}/cupid-build-report/kernel-package/**
             ${{ runner.temp }}/cupid-build-report/**
           if-no-files-found: warn
+          include-hidden-files: true
           retention-days: 7
