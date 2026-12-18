@@ -2,6 +2,9 @@ name: Cupid GKI kernel build
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/cupid-gki-build.yml"
 
 permissions:
   contents: read
@@ -145,6 +148,7 @@ jobs:
           ROOT="$RUNNER_TEMP/cupid-source"
           PRODUCT="$ROOT/out/target/product/cupid"
           KERNEL_DIST="$ROOT/out/msm-kernel-cupid/gki_kernel/dist"
+          BOOT_DIST="$ROOT/out/msm-kernel-cupid/dist"
           REPORT="$RUNNER_TEMP/cupid-build-report"
           PACKAGE="$REPORT/kernel-package"
           mkdir -p "$REPORT" "$PACKAGE/modules" "$PACKAGE/dtbs" "$REPORT/configs"
@@ -168,6 +172,52 @@ jobs:
             exit 1
           fi
           cp "$IMAGE" "$PACKAGE/$(basename "$IMAGE")"
+
+          # Collect boot images emitted by build.sh, separate from GKI Image dist.
+          BOOT_IMAGE="$BOOT_DIST/boot.img"
+          VENDOR_BOOT_IMAGE="$BOOT_DIST/vendor_boot.img"
+          for image in "$BOOT_IMAGE" "$VENDOR_BOOT_IMAGE"; do
+            if [ ! -s "$image" ]; then
+              echo "::error::Required generated image missing or empty: $image"
+              find "$ROOT/out/msm-kernel-cupid" -maxdepth 3 -type f \\( -name 'boot.img' -o -name 'vendor_boot.img' \\) -printf '%p %s bytes\\n' 2>/dev/null || true
+              exit 1
+            fi
+          done
+          install -D "$BOOT_IMAGE" "$PACKAGE/boot-images/boot.img"
+          install -D "$VENDOR_BOOT_IMAGE" "$PACKAGE/boot-images/vendor_boot.img"
+
+          # Validate magic, v4 header, and capacities observed on the target phone.
+          python3 - "$BOOT_IMAGE" "$VENDOR_BOOT_IMAGE" <<'PY'
+          import os
+          import struct
+          import sys
+
+          checks = [
+              (sys.argv[1], b"ANDROID!", 40, 201326592, "boot.img"),
+              (sys.argv[2], b"VNDRBOOT", 8, 100663296, "vendor_boot.img"),
+          ]
+          failed = False
+          for path, magic, offset, capacity, label in checks:
+              size = os.path.getsize(path)
+              with open(path, "rb") as f:
+                  header = f.read(64)
+              if header[:len(magic)] != magic:
+                  print(f"FAIL {label}: unexpected magic {header[:8].hex()}")
+                  failed = True
+                  continue
+              version = struct.unpack_from("<I", header, offset)[0]
+              print(f"{label}: header_version={version}; size={size}; partition_capacity={capacity}")
+              if version != 4:
+                  print(f"FAIL {label}: expected v4 based on the phone's inspected partition headers")
+                  failed = True
+              if size <= 0 or size > capacity:
+                  print(f"FAIL {label}: invalid size for target partition")
+                  failed = True
+          if failed:
+              raise SystemExit(1)
+          print("PASS: boot image headers and partition capacities validated.")
+          PY
+
           while IFS= read -r -d "" cfg; do
             rel="${cfg#"$ROOT/out/"}"
             safe="${rel//\//__}"
@@ -212,6 +262,10 @@ jobs:
           fi
           echo "PASS: QCA6490 module included once: $QCA_PACKAGED (before=$QCA_UNSTRIPPED_SIZE after=$QCA_PACKAGED_SIZE bytes)"
           echo "PASS: kernel image found and packaged: $IMAGE"
+          echo "===== QCA6490 MODULE METADATA =====" | tee "$REPORT/qca6490-module-metadata.txt"
+          "$LLVM_READELF" -p .modinfo "$QCA_PACKAGED" | tee -a "$REPORT/qca6490-module-metadata.txt"
+          echo "===== PACKAGED MODULE INVENTORY =====" | tee "$REPORT/module-inventory.txt"
+          find "$PACKAGE/modules" -type f -name '*.ko' -printf '%f %p\n' | sort | tee -a "$REPORT/module-inventory.txt"
           find "$PACKAGE" -type f -printf '%P %s bytes\n' | sort | tee "$REPORT/package-files.txt"
       - name: Upload Cupid GKI build artifacts
         if: always()
