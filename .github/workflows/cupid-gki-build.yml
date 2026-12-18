@@ -185,7 +185,7 @@ jobs:
             install -D "$dtb" "$PACKAGE/dtbs/$rel"
           done < <(find "$PRODUCT" -type f \( -name '*.dtb' -o -name '*.dtbo' \) -print0)
           QCA_MODULE="$PRODUCT/obj/DLKM_OBJ/vendor/qcom/opensource/wlan/qcacld-3.0/.qca6490/qca6490.ko"
-          if [ -z "$QCA_MODULE" ]; then echo "::error::Cupid QCA6490 module was not built."; exit 1; fi
+          if [ ! -s "$QCA_MODULE" ]; then echo "::error::Cupid QCA6490 module was not built at $QCA_MODULE."; exit 1; fi
           QCA_PACKAGED="$PACKAGE/modules/qca6490.ko"
           install -D "$QCA_MODULE" "$QCA_PACKAGED"
           QCA_UNSTRIPPED_SIZE="$(stat -c %s "$QCA_PACKAGED")"
