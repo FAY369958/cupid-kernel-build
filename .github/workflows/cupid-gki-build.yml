@@ -179,7 +179,7 @@ jobs:
           for image in "$BOOT_IMAGE" "$VENDOR_BOOT_IMAGE"; do
             if [ ! -s "$image" ]; then
               echo "::error::Required generated image missing or empty: $image"
-              find "$ROOT/out/msm-kernel-cupid" -maxdepth 3 -type f \\( -name 'boot.img' -o -name 'vendor_boot.img' \\) -printf '%p %s bytes\\n' 2>/dev/null || true
+              find "$ROOT/out/msm-kernel-cupid" -maxdepth 3 -type f \( -name 'boot.img' -o -name 'vendor_boot.img' \) -printf '%p %s bytes\n' 2>/dev/null || true
               exit 1
             fi
           done
