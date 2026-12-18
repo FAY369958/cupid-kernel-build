@@ -173,16 +173,34 @@ jobs:
             safe="${rel//\//__}"
             cp "$cfg" "$REPORT/configs/$safe"
           done < <(find "$ROOT/out" -type f -name .config -print0)
-          find "$PRODUCT" -type f -name '*.ko' -exec cp --parents {} "$PACKAGE/modules/" \;
-          find "$PRODUCT" -type f \( -name '*.dtb' -o -name '*.dtbo' \) -exec cp --parents {} "$PACKAGE/dtbs/" \;
+          # Copy modules once with paths relative to PRODUCT. The hidden QCA
+          # build intermediate is handled separately to avoid duplicate packaging.
+          while IFS= read -r -d "" module; do
+            rel="${module#"$PRODUCT/"}"
+            case "$rel" in */qcacld-3.0/.qca6490/qca6490.ko) continue ;; esac
+            install -D "$module" "$PACKAGE/modules/$rel"
+          done < <(find "$PRODUCT" -type f -name '*.ko' -print0)
+          while IFS= read -r -d "" dtb; do
+            rel="${dtb#"$PRODUCT/"}"
+            install -D "$dtb" "$PACKAGE/dtbs/$rel"
+          done < <(find "$PRODUCT" -type f \\( -name '*.dtb' -o -name '*.dtbo' \\) -print0)
           QCA_MODULE="$(find "$PRODUCT" -type f -path '*/qcacld-3.0/.qca6490/qca6490.ko' -print -quit)"
           if [ -z "$QCA_MODULE" ]; then echo "::error::Cupid QCA6490 module was not built."; exit 1; fi
-          QCA_RELATIVE="${QCA_MODULE#"$PRODUCT/"}"
-          QCA_PACKAGED="$PACKAGE/modules/$QCA_RELATIVE"
-          mkdir -p "$(dirname "$QCA_PACKAGED")"
-          cp "$QCA_MODULE" "$QCA_PACKAGED"
+          QCA_PACKAGED="$PACKAGE/modules/qca6490.ko"
+          install -D "$QCA_MODULE" "$QCA_PACKAGED"
+          QCA_UNSTRIPPED_SIZE="$(stat -c %s "$QCA_PACKAGED")"
+          LLVM_STRIP="$ROOT/kernel_platform/prebuilts-master/clang/host/linux-x86/clang-r416183b/bin/llvm-strip"
+          test -x "$LLVM_STRIP"
+          # Strip DWARF/debug relocation data from the distributable copy only.
+          # The original build output remains untouched.
+          "$LLVM_STRIP" --strip-debug "$QCA_PACKAGED"
           test -s "$QCA_PACKAGED"
-          echo "PASS: QCA6490 module included: $QCA_PACKAGED ($(stat -c %s "$QCA_PACKAGED") bytes)"
+          QCA_PACKAGED_SIZE="$(stat -c %s "$QCA_PACKAGED")"
+          if [ "$QCA_PACKAGED_SIZE" -ge "$QCA_UNSTRIPPED_SIZE" ]; then
+            echo "::error::QCA6490 debug stripping did not reduce the packaged module."
+            exit 1
+          fi
+          echo "PASS: QCA6490 module included once: $QCA_PACKAGED (before=$QCA_UNSTRIPPED_SIZE after=$QCA_PACKAGED_SIZE bytes)"
           echo "PASS: kernel image found and packaged: $IMAGE"
           find "$PACKAGE" -type f -printf '%P %s bytes\n' | sort | tee "$REPORT/package-files.txt"
       - name: Upload Cupid GKI build artifacts
