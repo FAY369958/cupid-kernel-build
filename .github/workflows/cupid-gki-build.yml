@@ -183,7 +183,7 @@ jobs:
           while IFS= read -r -d "" dtb; do
             rel="${dtb#"$PRODUCT/"}"
             install -D "$dtb" "$PACKAGE/dtbs/$rel"
-          done < <(find "$PRODUCT" -type f \( -name '*.dtb' -o -name '*.dtbo' \) -print0)
+          done < <(find "$PRODUCT" -type d -path '*/qcacld-3.0/.qca6490' -prune -o -type f \( -name '*.dtb' -o -name '*.dtbo' \) -print0)
           QCA_MODULE="$PRODUCT/obj/DLKM_OBJ/vendor/qcom/opensource/wlan/qcacld-3.0/.qca6490/qca6490.ko"
           if [ ! -s "$QCA_MODULE" ]; then echo "::error::Cupid QCA6490 module was not built at $QCA_MODULE."; exit 1; fi
           QCA_PACKAGED="$PACKAGE/modules/qca6490.ko"
