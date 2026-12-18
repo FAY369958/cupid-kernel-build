@@ -68,7 +68,7 @@
     <linkfile dest="vendor/qcom/defs/board-defs/vendor/audio_kernel_vendor_board.mk" src="audio_kernel_vendor_board.mk" />
     <linkfile dest="vendor/qcom/defs/product-defs/vendor/audio_kernel_product_board.mk" src="audio_kernel_product_board.mk" />
   </project>
-  <project name="platform/vendor/opensource/datarmnet" path="vendor/qcom/opensource/datarmnet" revision="6bdf859e73f763902a20a5ff8cffc825c8c617f7">
+  <project name="android_vendor_qcom_opensource_datarmnet" path="vendor/qcom/opensource/datarmnet" remote="xiaomi-sm8450-kernel" revision="6bdf859e73f763902a20a5ff8cffc825c8c617f7">
     <linkfile dest="vendor/qcom/defs/board-defs/vendor/datarmnet_dlkm_vendor_board.mk" src="datarmnet_dlkm_vendor_board.mk" />
     <linkfile dest="vendor/qcom/defs/product-defs/vendor/datarmnet_dlkm_vendor_product.mk" src="datarmnet_dlkm_vendor_product.mk" />
   </project>
