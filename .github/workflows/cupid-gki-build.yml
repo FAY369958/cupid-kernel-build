@@ -105,6 +105,31 @@ jobs:
           print("PASS: all pinned manifest projects synced.", flush=True)
           PY
 
+      - name: Set Cupid boot image header to the inspected v4 layout
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC="$RUNNER_TEMP/cupid-source"
+          CONFIG="$SRC/kernel_platform/msm-kernel/build.config.msm.cupid"
+          test -f "$CONFIG"
+          COUNT="$(grep -c '^BOOT_IMAGE_HEADER_VERSION=' "$CONFIG" || true)"
+          if [ "$COUNT" -ne 1 ]; then
+            echo "::error::Expected exactly one BOOT_IMAGE_HEADER_VERSION setting in $CONFIG; found $COUNT."
+            exit 1
+          fi
+          if ! grep -qx 'BOOT_IMAGE_HEADER_VERSION=3' "$CONFIG"; then
+            echo "::error::Unexpected Cupid boot header setting; refusing to overwrite an unknown value."
+            grep -n '^BOOT_IMAGE_HEADER_VERSION=' "$CONFIG" || true
+            exit 1
+          fi
+          sed -i 's/^BOOT_IMAGE_HEADER_VERSION=3$/BOOT_IMAGE_HEADER_VERSION=4/' "$CONFIG"
+          grep -qx 'BOOT_IMAGE_HEADER_VERSION=4' "$CONFIG"
+          echo "PASS: Cupid build config now requests boot/vendor_boot header v4."
+          TMP="$(mktemp -d)"
+          trap 'rm -rf "$TMP"' EXIT
+          touch "$TMP/boot.img" "$TMP/vendor_boot.img"
+          find "$TMP" -maxdepth 1 -type f \( -name 'boot.img' -o -name 'vendor_boot.img' \) -print | sort
+
       - name: Validate Cupid GKI build entrypoint
         shell: bash
         run: |
