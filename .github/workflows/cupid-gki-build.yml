@@ -189,13 +189,22 @@ jobs:
           QCA_PACKAGED="$PACKAGE/modules/qca6490.ko"
           install -D "$QCA_MODULE" "$QCA_PACKAGED"
           QCA_UNSTRIPPED_SIZE="$(stat -c %s "$QCA_PACKAGED")"
-          LLVM_STRIP="$ROOT/kernel_platform/prebuilts-master/clang/host/linux-x86/clang-r416183b/bin/llvm-strip"
+          LLVM_BIN="$ROOT/kernel_platform/prebuilts-master/clang/host/linux-x86/clang-r416183b/bin"
+          LLVM_STRIP="$LLVM_BIN/llvm-strip"
+          LLVM_READELF="$LLVM_BIN/llvm-readelf"
           test -x "$LLVM_STRIP"
+          test -x "$LLVM_READELF"
           # Strip DWARF/debug relocation data from the distributable copy only.
           # The original build output remains untouched.
           "$LLVM_STRIP" --strip-debug "$QCA_PACKAGED"
           test -s "$QCA_PACKAGED"
+          "$LLVM_READELF" -S "$QCA_PACKAGED" | grep -q '\.modinfo'
+          if "$LLVM_READELF" -S "$QCA_PACKAGED" | grep -q '\.debug_info'; then
+            echo "::error::QCA6490 packaged module still contains DWARF debug data."
+            exit 1
+          fi
           QCA_PACKAGED_SIZE="$(stat -c %s "$QCA_PACKAGED")"
+          test "$(find "$PACKAGE/modules" -type f -name qca6490.ko | wc -l)" -eq 1
           if [ "$QCA_PACKAGED_SIZE" -ge "$QCA_UNSTRIPPED_SIZE" ]; then
             echo "::error::QCA6490 debug stripping did not reduce the packaged module."
             exit 1
