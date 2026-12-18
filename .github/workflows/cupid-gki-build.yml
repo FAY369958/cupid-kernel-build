@@ -198,8 +198,9 @@ jobs:
           # The original build output remains untouched.
           "$LLVM_STRIP" --strip-debug "$QCA_PACKAGED"
           test -s "$QCA_PACKAGED"
-          "$LLVM_READELF" -S "$QCA_PACKAGED" | grep -q '\.modinfo'
-          if "$LLVM_READELF" -S "$QCA_PACKAGED" | grep -q '\.debug_info'; then
+          "$LLVM_READELF" -S "$QCA_PACKAGED" > "$REPORT/qca6490-sections.txt"
+          grep -q '\.modinfo' "$REPORT/qca6490-sections.txt"
+          if grep -q '\.debug_info' "$REPORT/qca6490-sections.txt"; then
             echo "::error::QCA6490 packaged module still contains DWARF debug data."
             exit 1
           fi
