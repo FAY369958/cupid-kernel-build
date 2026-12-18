@@ -142,36 +142,40 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          SRC="$RUNNER_TEMP/cupid-source/kernel_platform"
-          DIST="$SRC/out/msm-kernel-cupid/dist"
-          mkdir -p "$RUNNER_TEMP/cupid-build-report"
+          ROOT="$RUNNER_TEMP/cupid-source"
+          PRODUCT="$ROOT/out/target/product/cupid"
+          REPORT="$RUNNER_TEMP/cupid-build-report"
+          PACKAGE="$REPORT/kernel-package"
+          mkdir -p "$REPORT" "$PACKAGE/modules" "$PACKAGE/dtbs"
           {
-            echo "Cupid GKI build completed."
+            echo "Cupid GKI build command returned successfully."
             echo "UTC: $(date -u +%FT%TZ)"
-            echo "===== DIST FILES ====="
-            if [ -d "$DIST" ]; then
-              find "$DIST" -maxdepth 3 -type f -printf '%P %s bytes\n' | sort
+            echo "===== ACTUAL PRODUCT OUTPUT TREE ====="
+            if [ -d "$PRODUCT" ]; then
+              find "$PRODUCT" -type f \\( -name Image -o -name Image.gz -o -name '*.ko' -o -name '*.dtb' -o -name '*.dtbo' \\) -printf '%p %s bytes\\n' | sort
             else
-              echo "Expected dist directory not found: $DIST"
-              find "$SRC/out" -maxdepth 5 -type f \( -name Image -o -name '*.img' -o -name '*.ko' \) -printf '%p %s bytes\n' 2>/dev/null | sort || true
+              echo "Product output directory missing: $PRODUCT"
             fi
-            echo "===== MERGED CONFIG ====="
-            find "$SRC/out" -type f -name .config -path '*msm-kernel-cupid*' -print 2>/dev/null
-          } | tee "$RUNNER_TEMP/cupid-build-report/build-report.txt"
-          if [ -d "$DIST" ] && find "$DIST" -type f | grep -q .; then
-            echo "PASS: build outputs found."
-          else
-            echo "::error::Build command returned but expected distribution outputs were not found."
+            echo "===== CONFIG FILES ====="
+            find "$ROOT/out" -type f -name .config -print 2>/dev/null
+          } | tee "$REPORT/build-report.txt"
+          IMAGE="$(find "$PRODUCT" -type f \\( -name Image.gz -o -name Image \\) -print -quit 2>/dev/null || true)"
+          if [ -z "$IMAGE" ]; then
+            echo "::error::Kernel Image/Image.gz not found in actual Cupid product output tree."
             exit 1
           fi
-
+          cp "$IMAGE" "$PACKAGE/$(basename "$IMAGE")"
+          find "$PRODUCT" -type f -name '*.ko' -exec cp --parents {} "$PACKAGE/modules/" \\;
+          find "$PRODUCT" -type f \\( -name '*.dtb' -o -name '*.dtbo' \\) -exec cp --parents {} "$PACKAGE/dtbs/" \\;
+          echo "PASS: kernel image found and packaged: $IMAGE"
+          find "$PACKAGE" -type f -printf '%P %s bytes\\n' | sort | tee "$REPORT/package-files.txt"
       - name: Upload Cupid GKI build artifacts
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: cupid-gki-build-${{ github.run_number }}
           path: |
-            ${{ runner.temp }}/cupid-source/kernel_platform/out/msm-kernel-cupid/dist/**
+            ${{ runner.temp }}/cupid-build-report/kernel-package/**
             ${{ runner.temp }}/cupid-build-report/**
           if-no-files-found: warn
           retention-days: 7
