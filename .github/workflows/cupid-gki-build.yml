@@ -168,6 +168,11 @@ jobs:
             exit 1
           fi
           cp "$IMAGE" "$PACKAGE/$(basename "$IMAGE")"
+          while IFS= read -r -d "" cfg; do
+            rel="${cfg#"$ROOT/out/"}"
+            safe="${rel//\//__}"
+            cp "$cfg" "$REPORT/configs/$safe"
+          done < <(find "$ROOT/out" -type f -name .config -print0)
           find "$PRODUCT" -type f -name '*.ko' -exec cp --parents {} "$PACKAGE/modules/" \;
           find "$PRODUCT" -type f \( -name '*.dtb' -o -name '*.dtbo' \) -exec cp --parents {} "$PACKAGE/dtbs/" \;
           QCA_MODULE="$(find "$PRODUCT" -type f -path '*/qcacld-3.0/.qca6490/qca6490.ko' -print -quit)"
