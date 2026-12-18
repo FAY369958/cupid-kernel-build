@@ -183,7 +183,7 @@ jobs:
           while IFS= read -r -d "" dtb; do
             rel="${dtb#"$PRODUCT/"}"
             install -D "$dtb" "$PACKAGE/dtbs/$rel"
-          done < <(find "$PRODUCT" -type f \\( -name '*.dtb' -o -name '*.dtbo' \\) -print0)
+          done < <(find "$PRODUCT" -type f \( -name '*.dtb' -o -name '*.dtbo' \) -print0)
           QCA_MODULE="$(find "$PRODUCT" -type f -path '*/qcacld-3.0/.qca6490/qca6490.ko' -print -quit)"
           if [ -z "$QCA_MODULE" ]; then echo "::error::Cupid QCA6490 module was not built."; exit 1; fi
           QCA_PACKAGED="$PACKAGE/modules/qca6490.ko"
