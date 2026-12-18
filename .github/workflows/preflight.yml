@@ -1,0 +1,74 @@
+name: Cupid kernel build preflight
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  preflight:
+    name: Check manifest and runner capacity
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout build configuration
+        uses: actions/checkout@v4
+
+      - name: Inspect runner resources
+        shell: bash
+        run: |
+          echo "===== DISK ====="
+          df -h /
+          echo "===== MEMORY ====="
+          free -h
+          echo "===== CPU ====="
+          nproc
+          echo "===== RUNNER ====="
+          echo "OS=$RUNNER_OS ARCH=$RUNNER_ARCH"
+
+      - name: Validate pinned manifest
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import re
+          import xml.etree.ElementTree as ET
+          from pathlib import PurePosixPath
+
+          path = "manifest/pinned-default.xml"
+          root = ET.parse(path).getroot()
+          if root.tag != "manifest":
+              raise SystemExit("ERROR: root element is not <manifest>")
+
+          projects = root.findall("project")
+          if not projects:
+              raise SystemExit("ERROR: no projects found")
+
+          seen = set()
+          for i, project in enumerate(projects, 1):
+              name = project.get("name")
+              revision = project.get("revision")
+              dest = project.get("path") or name
+              if not name or not revision or not re.fullmatch(r"[0-9a-fA-F]{40}", revision):
+                  raise SystemExit(f"ERROR: project {i} has missing name or invalid 40-character revision")
+              if dest in seen:
+                  raise SystemExit(f"ERROR: duplicate project destination: {dest}")
+              seen.add(dest)
+              if PurePosixPath(dest).is_absolute() or ".." in PurePosixPath(dest).parts:
+                  raise SystemExit(f"ERROR: unsafe project destination: {dest}")
+
+              for link in project.findall("linkfile"):
+                  src = link.get("src")
+                  target = link.get("dest")
+                  if not src or not target:
+                      raise SystemExit(f"ERROR: project {name} has incomplete linkfile")
+                  if PurePosixPath(src).is_absolute() or ".." in PurePosixPath(src).parts:
+                      raise SystemExit(f"ERROR: unsafe linkfile source in {name}: {src}")
+                  if PurePosixPath(target).is_absolute() or ".." in PurePosixPath(target).parts:
+                      raise SystemExit(f"ERROR: unsafe linkfile destination in {name}: {target}")
+
+          print(f"PASS: parsed {len(projects)} projects")
+          print(f"PASS: {sum(len(p.findall('linkfile')) for p in projects)} linkfiles")
+          print("PASS: all project revisions are pinned to 40-character commit IDs")
+          print("NOTE: this job does not download kernel sources or compile anything.")
+          PY
