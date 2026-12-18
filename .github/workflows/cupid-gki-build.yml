@@ -128,7 +128,7 @@ jobs:
           date -u
           df -h "$RUNNER_TEMP"
           free -h
-          ./build.sh cupid
+          bash ./build.sh cupid
           echo "===== BUILD FINISHED ====="
           date -u
           df -h "$RUNNER_TEMP"
