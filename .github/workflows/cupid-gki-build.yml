@@ -113,7 +113,10 @@ jobs:
           test -f "$SRC/kernel_platform/msm-kernel/arch/arm64/configs/vendor/cupid_GKI.config"
           grep -q 'qcacld-3.0/.qca6490' "$SRC/build.sh"
           grep -q 'LTO=thin' "$SRC/build.sh"
-          echo "PASS: Cupid build script, GKI config, and QCA6490 external module path found."
+          CLANG="$SRC/kernel_platform/prebuilts-master/clang/host/linux-x86/clang-r416183b/bin/clang"
+          test -x "$CLANG"
+          "$CLANG" --version | head -n 1
+          echo "PASS: Cupid build script, GKI config, QCA6490 module path, and pinned Clang toolchain found."
 
       - name: Build Cupid GKI kernel and external modules
         shell: bash
