@@ -1,0 +1,174 @@
+name: Cupid GKI kernel build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cupid-gki-build
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Sync pinned sources and build Cupid GKI
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Checkout pinned manifest
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 1
+
+      - name: Check runner capacity
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "===== RUNNER ====="
+          echo "OS=$RUNNER_OS ARCH=$RUNNER_ARCH"
+          nproc
+          free -h
+          df -h "$RUNNER_TEMP"
+          FREE_KB=$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')
+          MIN_KB=$((20 * 1024 * 1024))
+          if [ "$FREE_KB" -lt "$MIN_KB" ]; then
+            echo "::error::Less than 20 GiB free disk; refusing to start."
+            exit 1
+          fi
+
+      - name: Install Repo launcher
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/bin"
+          curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/bin/repo"
+          chmod a+rx "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+          "$HOME/bin/repo" version
+
+      - name: Initialize pinned source workspace
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/cupid-source"
+          cd "$RUNNER_TEMP/cupid-source"
+          repo init \
+            -u "https://github.com/$GITHUB_REPOSITORY.git" \
+            -b "$GITHUB_REF_NAME" \
+            -m manifest/pinned-default.xml \
+            --depth=1 \
+            --no-repo-verify
+
+      - name: Sync manifest projects sequentially
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/cupid-source"
+          python3 - "$GITHUB_WORKSPACE/manifest/pinned-default.xml" <<'PY'
+          import os
+          import subprocess
+          import sys
+          import xml.etree.ElementTree as ET
+
+          manifest = sys.argv[1]
+          root = ET.parse(manifest).getroot()
+          projects = root.findall("project")
+          minimum_kb = 20 * 1024 * 1024
+
+          def free_kb():
+              line = subprocess.check_output(
+                  ["df", "-Pk", os.environ["RUNNER_TEMP"]], text=True
+              ).splitlines()[1]
+              return int(line.split()[3])
+
+          print(f"Manifest projects: {len(projects)}", flush=True)
+          for index, project in enumerate(projects, 1):
+              path = project.get("path") or project.get("name")
+              free = free_kb()
+              print(
+                  f"===== [{index}/{len(projects)}] {path}; free={free / 1048576:.1f} GiB =====",
+                  flush=True,
+              )
+              if free < minimum_kb:
+                  raise SystemExit("STOP: free disk below 20 GiB")
+              subprocess.run(
+                  ["repo", "sync", "-j1", "--fail-fast", "--no-tags",
+                   "--optimized-fetch", "--prune", "--force-sync", path],
+                  check=True,
+              )
+              if free_kb() < minimum_kb:
+                  raise SystemExit("STOP: free disk below 20 GiB")
+          print("PASS: all pinned manifest projects synced.", flush=True)
+          PY
+
+      - name: Validate Cupid GKI build entrypoint
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC="$RUNNER_TEMP/cupid-source"
+          test -f "$SRC/build.sh"
+          test -f "$SRC/kernel_platform/build/android/prepare_vendor.sh"
+          test -f "$SRC/kernel_platform/common/build.config.msm.cupid"
+          test -f "$SRC/kernel_platform/msm-kernel/arch/arm64/configs/vendor/cupid_GKI.config"
+          grep -q 'qcacld-3.0/.qca6490' "$SRC/build.sh"
+          grep -q 'LTO=thin' "$SRC/build.sh"
+          echo "PASS: Cupid build script, GKI config, and QCA6490 external module path found."
+
+      - name: Build Cupid GKI kernel and external modules
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/cupid-source/kernel_platform"
+          export MAKEFLAGS="-j4"
+          export KBUILD_BUILD_USER="github-actions"
+          export KBUILD_BUILD_HOST="cupid-gki-runner"
+          ulimit -n 65536
+          echo "===== BUILD START ====="
+          date -u
+          df -h "$RUNNER_TEMP"
+          free -h
+          ../build.sh cupid
+          echo "===== BUILD FINISHED ====="
+          date -u
+          df -h "$RUNNER_TEMP"
+          free -h
+
+      - name: Verify generated kernel outputs
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          SRC="$RUNNER_TEMP/cupid-source/kernel_platform"
+          DIST="$SRC/out/msm-kernel-cupid/dist"
+          mkdir -p "$RUNNER_TEMP/cupid-build-report"
+          {
+            echo "Cupid GKI build completed."
+            echo "UTC: $(date -u +%FT%TZ)"
+            echo "===== DIST FILES ====="
+            if [ -d "$DIST" ]; then
+              find "$DIST" -maxdepth 3 -type f -printf '%P %s bytes\n' | sort
+            else
+              echo "Expected dist directory not found: $DIST"
+              find "$SRC/out" -maxdepth 5 -type f \( -name Image -o -name '*.img' -o -name '*.ko' \) -printf '%p %s bytes\n' 2>/dev/null | sort || true
+            fi
+            echo "===== MERGED CONFIG ====="
+            find "$SRC/out" -type f -name .config -path '*msm-kernel-cupid*' -print 2>/dev/null
+          } | tee "$RUNNER_TEMP/cupid-build-report/build-report.txt"
+          if [ -d "$DIST" ] && find "$DIST" -type f | grep -q .; then
+            echo "PASS: build outputs found."
+          else
+            echo "::error::Build command returned but expected distribution outputs were not found."
+            exit 1
+          fi
+
+      - name: Upload Cupid GKI build artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cupid-gki-build-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/cupid-source/kernel_platform/out/msm-kernel-cupid/dist/**
+            ${{ runner.temp }}/cupid-build-report/**
+          if-no-files-found: warn
+          retention-days: 7
