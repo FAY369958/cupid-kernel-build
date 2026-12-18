@@ -35,8 +35,9 @@ rm -f "$OUT"
 
 # 自检: 结构完整、三件套都在、包内文件与构建产物逐一一致
 unzip -t "$OUT" >/dev/null
+unzip -l "$OUT" > "$WORK/list.txt"
 for f in META-INF/com/google/android/update-binary images/boot.img images/vendor_boot.img modules/qca_cld3_qca6490.ko; do
-    unzip -l "$OUT" | grep -q "$f" || { echo "包内缺少 $f"; exit 1; }
+    grep -q "$f" "$WORK/list.txt" || { echo "包内缺少 $f"; exit 1; }
 done
 for pair in "images/boot.img:$BOOT" "images/vendor_boot.img:$VBOOT" "modules/qca_cld3_qca6490.ko:$KO"; do
     inside="${pair%%:*}"
