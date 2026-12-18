@@ -119,7 +119,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP/cupid-source/kernel_platform"
+          cd "$RUNNER_TEMP/cupid-source"
           export MAKEFLAGS="-j4"
           export KBUILD_BUILD_USER="github-actions"
           export KBUILD_BUILD_HOST="cupid-gki-runner"
@@ -128,7 +128,7 @@ jobs:
           date -u
           df -h "$RUNNER_TEMP"
           free -h
-          ../build.sh cupid
+          ./build.sh cupid
           echo "===== BUILD FINISHED ====="
           date -u
           df -h "$RUNNER_TEMP"
