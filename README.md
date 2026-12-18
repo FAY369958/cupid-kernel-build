@@ -15,6 +15,7 @@
 ## 文档
 
 - [中文完整操作手册：从源码同步到编译、报错排查和产物审计](docs/BUILD_GUIDE_CN.md)
+- [2026-12-18 构建过程、故障修复记录与复用步骤](docs/BUILD_HISTORY_2026-12-18.md)
 - [固定版本 Repo manifest](manifest/pinned-default.xml)
 - [GitHub Actions 构建流程](.github/workflows/cupid-gki-build.yml)
 
@@ -30,4 +31,3 @@
 - Actions 绿色只代表工作流中的构建和检查通过，不自动证明镜像可刷写。
 
 **不要单独刷写 GKI Image。** 在确认 boot/vendor_boot 布局、DTB/DTBO、模块 ABI、签名策略和恢复回滚方案前，不要把构建产物当成可刷包。
-
