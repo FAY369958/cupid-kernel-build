@@ -81,7 +81,7 @@
   <project name="android_vendor_qcom_proprietary_audio-devicetree" path="vendor/qcom/proprietary/audio-devicetree" remote="xiaomi-sm8450-kernel" revision="b44fdf9e6568219cca4a04a5f39bda495088f4dc" />
   <project name="android_vendor_qcom_proprietary_camera-devicetree" path="vendor/qcom/proprietary/camera-devicetree" remote="xiaomi-sm8450-kernel" revision="485fbb244e9427b96d7ab03121ce41f98e388ef1" />
   <project name="android_vendor_qcom_proprietary_display-devicetree" path="vendor/qcom/proprietary/display-devicetree" remote="xiaomi-sm8450-kernel" revision="2e50bc121c994ae6f0e718d86894b73596a53543" />
-  <project name="android_vendor_qcom_proprietary_mmrm-devicetree" path="vendor/qcom-opensource_mmrm-devicetree" remote="xiaomi-sm8450-kernel" revision="c7bcb59c6830dc01725247bb01e1b60960e2e1e7" />
+  <project name="android_vendor_qcom_proprietary_mmrm-devicetree" path="vendor/qcom/proprietary/mmrm-devicetree" remote="xiaomi-sm8450-kernel" revision="c7bcb59c6830dc01725247bb01e1b60960e2e1e7" />
   <project name="android_vendor_qcom_proprietary_video-devicetree" path="vendor/qcom/proprietary/video-devicetree" remote="xiaomi-sm8450-kernel" revision="e20d0e1f4b9f59515f9cbef9ea33c6eb6724249a" />
 
   <!-- Build script -->
