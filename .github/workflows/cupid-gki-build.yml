@@ -1,9 +1,7 @@
 name: Cupid GKI kernel build
 
 on:
-  # Allow a repository push to start the requested cloud build.
-  push:
-    branches: [main]
+  # Manual-only by design. Pushes, commits, and merges must never start a build.
   workflow_dispatch:
 
 permissions:
@@ -105,6 +103,19 @@ jobs:
           print("PASS: all pinned manifest projects synced.", flush=True)
           PY
 
+      - name: Align LTO with stock Cupid kernel
+        shell: bash
+        run: |
+          set -euo pipefail
+          SCRIPT="$RUNNER_TEMP/cupid-source/kernel_platform/script/build.sh"
+          test -f "$SCRIPT"
+          echo "===== LTO BASELINE PATCH ====="
+          grep -Fqx 'export LTO=thin' "$SCRIPT"
+          sed -i 's/^export LTO=thin$/export LTO=full/' "$SCRIPT"
+          grep -Fqx 'export LTO=full' "$SCRIPT"
+          ! grep -Fq 'export LTO=thin' "$SCRIPT"
+          echo "PASS: build script now requests FULL LTO to match stock Cupid config."
+
       - name: Validate Cupid GKI build entrypoint
         shell: bash
         run: |
@@ -115,7 +126,7 @@ jobs:
           test -f "$SRC/kernel_platform/common/build.config.msm.cupid"
           test -f "$SRC/kernel_platform/msm-kernel/arch/arm64/configs/vendor/cupid_GKI.config"
           grep -q 'qcacld-3.0/.qca6490' "$SRC/build.sh"
-          grep -q 'LTO=thin' "$SRC/build.sh"
+          grep -q 'LTO=full' "$SRC/build.sh"
           CLANG="$SRC/kernel_platform/prebuilts-master/clang/host/linux-x86/clang-r416183b/bin/clang"
           test -x "$CLANG"
           "$CLANG" --version | head -n 1
@@ -152,6 +163,23 @@ jobs:
           REPORT="$RUNNER_TEMP/cupid-build-report"
           PACKAGE="$REPORT/kernel-package"
           mkdir -p "$REPORT" "$PACKAGE/modules" "$PACKAGE/dtbs" "$REPORT/configs"
+          echo "===== VERIFY FULL LTO CONFIG ====="
+          KERNEL_CONFIG="$ROOT/out/msm-kernel-cupid/msm-kernel/.config"
+          COMMON_CONFIG="$ROOT/out/msm-kernel-cupid/gki_kernel/common/.config"
+          for cfg in "$KERNEL_CONFIG" "$COMMON_CONFIG"; do
+            test -s "$cfg" || { echo "::error::Missing generated kernel config: $cfg"; exit 1; }
+            grep -Fqx 'CONFIG_LTO_CLANG_FULL=y' "$cfg" || {
+              echo "::error::Generated config does not enable FULL LTO: $cfg"
+              grep -E '^CONFIG_LTO_CLANG_(FULL|THIN)=' "$cfg" || true
+              exit 1
+            }
+            if grep -Fqx 'CONFIG_LTO_CLANG_THIN=y' "$cfg"; then
+              echo "::error::Generated config still enables THIN LTO: $cfg"
+              exit 1
+            fi
+          done
+          printf '%s\n' "$KERNEL_CONFIG" "$COMMON_CONFIG" | tee "$REPORT/full-lto-configs.txt"
+          echo "PASS: generated kernel configs use FULL LTO."
           {
             echo "Cupid GKI build command returned successfully."
             echo "UTC: $(date -u +%FT%TZ)"
@@ -287,9 +315,14 @@ jobs:
           git clone --no-checkout https://github.com/osm0sis/AnyKernel3.git "$AK3"
           git -C "$AK3" fetch --depth=1 origin 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
           git -C "$AK3" checkout --detach FETCH_HEAD
+          test -s "$AK3/LICENSE"
           test -s "$AK3/META-INF/com/google/android/update-binary"
+          test -s "$AK3/META-INF/com/google/android/updater-script"
           test -s "$AK3/tools/ak3-core.sh"
           test -s "$AK3/tools/magiskboot"
+          for executable in "$AK3/META-INF/com/google/android/update-binary" "$AK3/tools/ak3-core.sh" "$AK3/tools/magiskboot" "$AK3/tools/busybox"; do
+            test -x "$executable" || { echo "::error::Required AnyKernel3 executable is missing execute permission: $executable"; exit 1; }
+          done
           AK3_COMMIT="$(git -C "$AK3" rev-parse HEAD)"
           echo "AnyKernel3 commit: $AK3_COMMIT" | tee "$REPORT/recovery-zip-build.txt"
 
@@ -300,15 +333,65 @@ jobs:
             Image.lz4)
               LZ4_MAGIC="$(od -An -tx1 -N4 "$IMAGE" | tr -d ' \n')"
               case "$LZ4_MAGIC" in
-                02214c18) lz4 -d -l -f "$IMAGE" "$AK3/Image" ;;
-                04224d18) lz4 -d -f "$IMAGE" "$AK3/Image" ;;
-                *) echo "::error::Unknown LZ4 image magic: $LZ4_MAGIC"; exit 1 ;;
+                02214c18)
+                  # Cupid's legacy LZ4 stream ends with a 4-byte LE output-size
+                  # footer. The stock lz4 CLI otherwise mistakes it for a block.
+                  LZ4_STREAM="$RUNNER_TEMP/cupid-image-legacy-stream.lz4"
+                  LZ4_EXPECTED_BYTES="$(python3 - "$IMAGE" "$LZ4_STREAM" <<'PY'
+          import pathlib, struct, sys
+          source, target = map(pathlib.Path, sys.argv[1:])
+          data = source.read_bytes()
+          if len(data) < 12 or data[:4] != bytes.fromhex("02214c18"):
+              raise SystemExit("Invalid Cupid legacy LZ4 header.")
+          expected = struct.unpack("<I", data[-4:])[0]
+          if expected == 0:
+              raise SystemExit("Invalid zero-length LZ4 size footer.")
+          end = len(data) - 4
+          offset = 4
+          blocks = 0
+          terminated = False
+          while offset < end:
+              if offset + 4 > end:
+                  raise SystemExit("Truncated LZ4 block header.")
+              block = struct.unpack_from("<I", data, offset)[0]
+              offset += 4
+              if block == 0:
+                  if offset != end:
+                      raise SystemExit("Unexpected bytes after LZ4 end marker.")
+                  terminated = True
+                  break
+              length = block & 0x7fffffff
+              if length == 0 or offset + length > end:
+                  raise SystemExit("LZ4 block exceeds stream/footer boundary.")
+              offset += length
+              blocks += 1
+          if offset != end or blocks == 0:
+              raise SystemExit("Malformed Cupid legacy LZ4 block stream.")
+          target.write_bytes(data[:end] if terminated else data[:end] + b"\x00\x00\x00\x00")
+          print(expected)
+          PY
+          )"
+                  lz4 -d -l -f "$LZ4_STREAM" "$AK3/Image"
+                  ACTUAL_BYTES="$(stat -c %s "$AK3/Image")"
+                  test "$ACTUAL_BYTES" -eq "$LZ4_EXPECTED_BYTES" || {
+                    echo "::error::LZ4 output size mismatch: expected=$LZ4_EXPECTED_BYTES actual=$ACTUAL_BYTES"
+                    exit 1
+                  }
+                  echo "PASS: Cupid legacy LZ4 decoded exactly $ACTUAL_BYTES bytes."
+                  ;;
+                04224d18)
+                  lz4 -d -f "$IMAGE" "$AK3/Image"
+                  test -s "$AK3/Image"
+                  ;;
+                *)
+                  echo "::error::Unknown kernel Image LZ4 magic: $LZ4_MAGIC"
+                  exit 1
+                  ;;
               esac
-              test -s "$AK3/Image"
               ;;
             Image.gz) cp "$IMAGE" "$AK3/Image.gz" ;;
             Image) cp "$IMAGE" "$AK3/Image" ;;
-            *) echo "::error::Unsupported kernel image format."; exit 1 ;;
+            *) echo "::error::Unsupported kernel Image format."; exit 1 ;;
           esac
           if [ -f "$AK3/Image" ]; then
             IMAGE_BYTES="$(stat -c %s "$AK3/Image")"
@@ -318,12 +401,27 @@ jobs:
             echo "::error::Kernel image conversion produced no output."
             exit 1
           fi
+          KERNEL_PAYLOAD="$(find "$AK3" -maxdepth 1 -type f \( -name 'Image' -o -name 'Image.gz' \) -print -quit)"
+          test -n "$KERNEL_PAYLOAD"
+          case "$(basename "$KERNEL_PAYLOAD")" in
+            Image.gz)
+              gzip -t "$KERNEL_PAYLOAD"
+              IMAGE_UNPACKED_BYTES="$(gzip -dc "$KERNEL_PAYLOAD" | wc -c)"
+              ;;
+            Image)
+              IMAGE_UNPACKED_BYTES="$(stat -c %s "$KERNEL_PAYLOAD")"
+              ;;
+            *)
+              echo "::error::Unexpected kernel payload filename."
+              exit 1
+              ;;
+          esac
           BOOT_PARTITION_BYTES=201326592
-          if [ "$IMAGE_BYTES" -ge "$BOOT_PARTITION_BYTES" ]; then
-            echo "::error::Kernel Image is too large for the 192 MiB stock boot partition."
+          if [ "$IMAGE_UNPACKED_BYTES" -ge "$BOOT_PARTITION_BYTES" ]; then
+            echo "::error::Unpacked kernel Image is too large for the 192 MiB stock boot partition."
             exit 1
           fi
-          KERNEL_PAYLOAD="$(find "$AK3" -maxdepth 1 -type f \( -name 'Image' -o -name 'Image.gz' \) -print -quit)"
+
           test -n "$KERNEL_PAYLOAD"
           file "$KERNEL_PAYLOAD" | tee -a "$REPORT/recovery-zip-build.txt"
           echo "Kernel payload bytes: $IMAGE_BYTES" | tee -a "$REPORT/recovery-zip-build.txt"
@@ -340,18 +438,31 @@ jobs:
           do.cleanup=1
           do.cleanuponabort=0
           device.name1=cupid
-          device.name2=2201123C
           '; }
 
-          # AnyKernel3 core reads these configuration variables in UPPERCASE.
-          # The previous lowercase names were ignored, so BLOCK stayed unset and
-          # setup_ak aborted with "Unable to determine partition".
-          BLOCK=/dev/block/by-name/boot;
+          # AnyKernel3 configuration is case-sensitive and uses UPPERCASE.
+          # Use the partition name (not a hard-coded by-name path) so AK3 can
+          # resolve either /dev/block/by-name or /dev/block/bootdevice/by-name.
+          # IS_SLOT_DEVICE + SLOT_SELECT=active restricts the target to the
+          # currently active A/B boot slot. No other partition is flashed.
+          BLOCK=boot;
           IS_SLOT_DEVICE=1;
+          SLOT_SELECT=active;
           RAMDISK_COMPRESSION=auto;
           PATCH_VBMETA_FLAG=0;
 
           . tools/ak3-core.sh;
+
+          # Fail closed unless AnyKernel3 resolved a real A/B active boot slot.
+          case "$SLOT" in
+            _a|_b) ;;
+            *) abort "Cannot verify active A/B slot. Aborting without flashing." ;;
+          esac
+          case "$BLOCK" in
+            */boot"$SLOT") ;;
+            *) abort "Resolved target is not the active boot partition. Aborting without flashing." ;;
+          esac
+          [ -e "$BLOCK" ] || abort "Resolved active boot partition does not exist. Aborting without flashing."
 
           # Only replace the kernel payload. Keep the existing boot ramdisk,
           # header metadata, vendor_boot, dtbo, vbmeta and vendor module partitions.
@@ -359,10 +470,78 @@ jobs:
           flash_boot;
           AK3SCRIPT
 
+          # Fail closed if the generated installer regresses to lowercase
+          # variables, loses active-slot selection, or starts writing another
+          # partition. These checks do not execute the flashing script.
+          bash -n "$AK3/anykernel.sh"
+          bash -n "$AK3/tools/ak3-core.sh"
+          grep -Fqx 'BLOCK=boot;' "$AK3/anykernel.sh"
+          grep -Fqx 'IS_SLOT_DEVICE=1;' "$AK3/anykernel.sh"
+          grep -Fqx 'SLOT_SELECT=active;' "$AK3/anykernel.sh"
+          grep -Fqx 'RAMDISK_COMPRESSION=auto;' "$AK3/anykernel.sh"
+          grep -Fqx 'PATCH_VBMETA_FLAG=0;' "$AK3/anykernel.sh"
+          grep -Fq 'Cannot verify active A/B slot' "$AK3/anykernel.sh"
+          grep -Fq 'Resolved target is not the active boot partition' "$AK3/anykernel.sh"
+          if grep -Eq '^(block|is_slot_device|slot_select|ramdisk_compression|patch_vbmeta_flag)=' "$AK3/anykernel.sh"; then
+            echo "::error::AnyKernel3 installer contains an invalid lowercase configuration variable."
+            exit 1
+          fi
+          if grep -Eq '^[[:space:]]*(flash_generic|write_boot)([[:space:]]|;)' "$AK3/anykernel.sh"; then
+            echo "::error::Kernel-only installer unexpectedly requests a generic or multi-partition flash."
+            exit 1
+          fi
+
           OUT="$REPORT/cupid-kernel-5.10.43-REC.zip"
           (cd "$AK3" && zip -qr9 "$OUT" . -x '.git/*' 'README.md' '.github/*')
-          unzip -t "$OUT" | tail -n 2
-          unzip -l "$OUT" | grep -E 'META-INF/com/google/android/update-binary|tools/ak3-core.sh|tools/magiskboot|anykernel.sh|Image$|LICENSE'
+          unzip -t "$OUT" > "$REPORT/recovery-zip-integrity.txt"
+          tail -n 2 "$REPORT/recovery-zip-integrity.txt"
+
+          # Inspect the archive after extraction: this verifies the actual ZIP
+          # contents and executable mode bits, not merely the source directory.
+          VERIFY="$RUNNER_TEMP/cupid-rec-zip-verify"
+          rm -rf "$VERIFY"
+          mkdir -p "$VERIFY"
+          unzip -q "$OUT" -d "$VERIFY"
+          VERIFY_KERNEL="$VERIFY/$(basename "$KERNEL_PAYLOAD")"
+          for required in             "$VERIFY/LICENSE"             "$VERIFY_KERNEL"             "$VERIFY/anykernel.sh"             "$VERIFY/tools/ak3-core.sh"             "$VERIFY/tools/magiskboot"             "$VERIFY/tools/busybox"             "$VERIFY/META-INF/com/google/android/update-binary"             "$VERIFY/META-INF/com/google/android/updater-script"; do
+            test -s "$required" || { echo "::error::Recovery ZIP is missing required file: $required"; exit 1; }
+          done
+          for executable in             "$VERIFY/anykernel.sh"             "$VERIFY/tools/ak3-core.sh"             "$VERIFY/tools/magiskboot"             "$VERIFY/tools/busybox"             "$VERIFY/META-INF/com/google/android/update-binary"; do
+            test -x "$executable" || { echo "::error::Recovery ZIP lost executable permission: $executable"; exit 1; }
+          done
+          cmp -s "$VERIFY_KERNEL" "$KERNEL_PAYLOAD"
+          if find "$VERIFY" -maxdepth 2 -type f \( -name 'boot*.img' -o -name 'vendor_boot*.img' -o -name 'dtbo*.img' -o -name 'vbmeta*.img' \) -print -quit | grep -q .; then
+            echo "::error::Recovery ZIP unexpectedly contains a prebuilt partition image."
+            exit 1
+          fi
+          bash -n "$VERIFY/anykernel.sh"
+          bash -n "$VERIFY/tools/ak3-core.sh"
+          grep -Fqx 'BLOCK=boot;' "$VERIFY/anykernel.sh"
+          grep -Fqx 'IS_SLOT_DEVICE=1;' "$VERIFY/anykernel.sh"
+          grep -Fqx 'SLOT_SELECT=active;' "$VERIFY/anykernel.sh"
+          grep -Fq 'Cannot verify active A/B slot' "$VERIFY/anykernel.sh"
+          grep -Fq 'Resolved target is not the active boot partition' "$VERIFY/anykernel.sh"
+          if find "$VERIFY" -type f -name '*.ko' -print -quit | grep -q .; then
+            echo "::error::Kernel-only Recovery ZIP unexpectedly contains a kernel module."
+            exit 1
+          fi
+          if find "$VERIFY/modules" -type f ! -name placeholder -print -quit | grep -q .; then
+            echo "::error::Kernel-only ZIP unexpectedly contains installable modules."
+            exit 1
+          fi
+          {
+            echo "ZIP_CONTENTS=PASS"
+            echo "ZIP_EXECUTABLE_MODES=PASS"
+            echo "KERNEL_PAYLOAD_MATCH=PASS"
+            echo "DEVICE=cupid"
+            echo "TARGET=active boot slot only (AnyKernel3 resolves the by-name path)"
+            echo "VENDOR_BOOT=NOT_WRITTEN"
+            echo "DTBO=NOT_WRITTEN"
+            echo "VBMETA=NOT_WRITTEN"
+            echo "VENDOR_MODULES=NOT_WRITTEN"
+            echo "ABI_STATUS=NOT_YET_VERIFIED_AGAINST_THIS_PHONE_STOCK_MODULES"
+          } | tee "$REPORT/recovery-zip-validation.txt"
+
           test -s "$OUT"
           sha256sum "$OUT" | tee -a "$REPORT/recovery-zip-build.txt"
           echo "RECOVERY_ZIP=$OUT" | tee -a "$REPORT/recovery-zip-build.txt"
