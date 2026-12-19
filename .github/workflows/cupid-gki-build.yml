@@ -310,7 +310,7 @@ jobs:
           fi
 
           sudo apt-get update
-          sudo apt-get install -y lz4 zip unzip
+          sudo apt-get install -y lz4 python3-lz4 zip unzip
           AK3="$RUNNER_TEMP/AnyKernel3"
           git clone --no-checkout https://github.com/osm0sis/AnyKernel3.git "$AK3"
           git -C "$AK3" fetch --depth=1 origin 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
@@ -331,53 +331,64 @@ jobs:
           # Select the decoder explicitly; never accept a partial decode.
           case "$(basename "$IMAGE")" in
             Image.lz4)
-              LZ4_MAGIC="$(od -An -tx1 -N4 "$IMAGE" | tr -d ' \n')"
+              LZ4_MAGIC="$(od -An -tx1 -N4 "$IMAGE" | tr -d ' \\n')"
               case "$LZ4_MAGIC" in
                 02214c18)
-                  # Cupid's legacy LZ4 stream ends with a 4-byte LE output-size
-                  # footer. The stock lz4 CLI otherwise mistakes it for a block.
-                  LZ4_STREAM="$RUNNER_TEMP/cupid-image-legacy-stream.lz4"
-                  LZ4_EXPECTED_BYTES="$(python3 - "$IMAGE" "$LZ4_STREAM" <<'PY'
+                  # Cupid kernel Image uses legacy LZ4 blocks followed by a
+                  # 4-byte little-endian total uncompressed-size footer.
+                  # Decode each block directly; do not feed this nonstandard
+                  # footer stream to the lz4 frame CLI.
+                  python3 - "$IMAGE" "$AK3/Image" <<'PY'
           import pathlib, struct, sys
+          import lz4.block
+
           source, target = map(pathlib.Path, sys.argv[1:])
           data = source.read_bytes()
           if len(data) < 12 or data[:4] != bytes.fromhex("02214c18"):
               raise SystemExit("Invalid Cupid legacy LZ4 header.")
-          expected = struct.unpack("<I", data[-4:])[0]
-          if expected == 0:
-              raise SystemExit("Invalid zero-length LZ4 size footer.")
+          expected = struct.unpack_from("<I", data, len(data) - 4)[0]
+          if expected <= 0:
+              raise SystemExit("Invalid Cupid LZ4 output-size footer.")
           end = len(data) - 4
           offset = 4
-          blocks = 0
-          terminated = False
+          output = bytearray()
+          block_count = 0
           while offset < end:
               if offset + 4 > end:
-                  raise SystemExit("Truncated LZ4 block header.")
-              block = struct.unpack_from("<I", data, offset)[0]
+                  raise SystemExit("Truncated Cupid LZ4 block header.")
+              header = struct.unpack_from("<I", data, offset)[0]
               offset += 4
-              if block == 0:
+              if header == 0:
                   if offset != end:
                       raise SystemExit("Unexpected bytes after LZ4 end marker.")
-                  terminated = True
                   break
-              length = block & 0x7fffffff
-              if length == 0 or offset + length > end:
-                  raise SystemExit("LZ4 block exceeds stream/footer boundary.")
-              offset += length
-              blocks += 1
-          if offset != end or blocks == 0:
-              raise SystemExit("Malformed Cupid legacy LZ4 block stream.")
-          target.write_bytes(data[:end] if terminated else data[:end] + b"\x00\x00\x00\x00")
-          print(expected)
+              compressed_size = header & 0x7fffffff
+              if compressed_size == 0 or offset + compressed_size > end:
+                  raise SystemExit("Cupid LZ4 block exceeds stream boundary.")
+              payload = data[offset:offset + compressed_size]
+              offset += compressed_size
+              remaining = expected - len(output)
+              if remaining <= 0:
+                  raise SystemExit("Cupid LZ4 stream exceeds declared output size.")
+              if header & 0x80000000:
+                  decoded = payload
+              else:
+                  block_output_size = min(8 * 1024 * 1024, remaining)
+                  decoded = lz4.block.decompress(
+                      payload, uncompressed_size=block_output_size
+                  )
+              if len(decoded) > remaining:
+                  raise SystemExit("Decoded LZ4 block exceeds declared output size.")
+              output.extend(decoded)
+              block_count += 1
+          if offset != end or block_count == 0 or len(output) != expected:
+              raise SystemExit(
+                  f"Cupid LZ4 validation failed: blocks={block_count}, "
+                  f"decoded={len(output)}, expected={expected}, offset={offset}, end={end}"
+              )
+          target.write_bytes(output)
+          print(f"PASS: decoded {block_count} blocks, {len(output)} bytes.")
           PY
-          )"
-                  lz4 -d -l -f "$LZ4_STREAM" "$AK3/Image"
-                  ACTUAL_BYTES="$(stat -c %s "$AK3/Image")"
-                  test "$ACTUAL_BYTES" -eq "$LZ4_EXPECTED_BYTES" || {
-                    echo "::error::LZ4 output size mismatch: expected=$LZ4_EXPECTED_BYTES actual=$ACTUAL_BYTES"
-                    exit 1
-                  }
-                  echo "PASS: Cupid legacy LZ4 decoded exactly $ACTUAL_BYTES bytes."
                   ;;
                 04224d18)
                   lz4 -d -f "$IMAGE" "$AK3/Image"
