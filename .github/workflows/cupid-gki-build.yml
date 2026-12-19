@@ -284,17 +284,28 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y lz4 zip unzip
           AK3="$RUNNER_TEMP/AnyKernel3"
-          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git "$AK3"
+          git clone --no-checkout https://github.com/osm0sis/AnyKernel3.git "$AK3"
+          git -C "$AK3" fetch --depth=1 origin 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
+          git -C "$AK3" checkout --detach FETCH_HEAD
           test -s "$AK3/META-INF/com/google/android/update-binary"
           test -s "$AK3/tools/ak3-core.sh"
           test -s "$AK3/tools/magiskboot"
           AK3_COMMIT="$(git -C "$AK3" rev-parse HEAD)"
           echo "AnyKernel3 commit: $AK3_COMMIT" | tee "$REPORT/recovery-zip-build.txt"
 
-          # Use the kernel in its correct format; AnyKernel3/magiskboot handles
-          # compressed and uncompressed ARM64 kernel payloads.
+          # The pinned SM8450 GKI build emits the Linux-kernel legacy LZ4
+          # stream (magic 02 21 4c 18), not the modern LZ4 frame format.
+          # Select the decoder explicitly; never accept a partial decode.
           case "$(basename "$IMAGE")" in
-            Image.lz4) lz4 -d -f "$IMAGE" "$AK3/Image" ;;
+            Image.lz4)
+              LZ4_MAGIC="$(od -An -tx1 -N4 "$IMAGE" | tr -d ' \n')"
+              case "$LZ4_MAGIC" in
+                02214c18) lz4 -d -l -f "$IMAGE" "$AK3/Image" ;;
+                04224d18) lz4 -d -f "$IMAGE" "$AK3/Image" ;;
+                *) echo "::error::Unknown LZ4 image magic: $LZ4_MAGIC"; exit 1 ;;
+              esac
+              test -s "$AK3/Image"
+              ;;
             Image.gz) cp "$IMAGE" "$AK3/Image.gz" ;;
             Image) cp "$IMAGE" "$AK3/Image" ;;
             *) echo "::error::Unsupported kernel image format."; exit 1 ;;
