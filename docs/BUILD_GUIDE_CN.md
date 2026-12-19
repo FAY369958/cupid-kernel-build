@@ -62,7 +62,8 @@
 | 7 | 执行内核构建 | `bash ./build.sh cupid` 返回 0 |
 | 8 | 查找 Image、配置文件、模块和 DTB/DTBO | 输出验证通过，文件清单生成 |
 | 9 | 打包 QCA6490 与其他内核模块 | 模块存在、只出现一份、debug 数据已剥离且保留模块元数据 |
-| 10 | 上传内核与模块审计产物 | `Upload Cupid GKI build artifacts` 成功 |
+| 10 | 使用 AnyKernel3 生成 kernel-only Recovery ZIP | `Build Recovery flashable AnyKernel3 ZIP` 成功且 ZIP 自检通过 |
+| 11 | 上传内核、Recovery ZIP 与审计产物 | `Upload Cupid GKI build artifacts` 成功 |
 
 ## 5. 看到失败时，按这个顺序排查
 
@@ -149,7 +150,7 @@ kernel_platform/prebuilts-master/clang/host/linux-x86/clang-r416183b/bin/clang
 
 重点文件：
 - `build-report.txt`：实际输出路径、内核版本和配置文件发现情况。
-- `kernel-package/`：本次 kernel Image、模块和 DTB/DTBO；不包含用于直接刷写的 boot/vendor_boot 镜像，也不生成 Recovery 刷机 ZIP。
+- `cupid-kernel-5.10.43-REC.zip`：Recovery 可刷 ZIP。安装时由 AnyKernel3 读取手机当前 boot，仅替换 kernel payload，写入当前活动槽 boot；不改 vendor_boot、dtbo、vbmeta 和 vendor 模块。
 - `package-files.txt`：打包文件列表和字节数。
 - `configs/`：本次构建使用的 .config 快照。
 - `kernel-package/`：Image、模块和 DTB/DTBO。
@@ -223,4 +224,4 @@ Artifact 名称：
 
 ## 12. 2026-12-19 构建流程调整
 
-当前暂停 Monitor raw-TX/注入补丁，构建固定源码里的内核和原始 QCA6490 驱动。已移除未经启动链验证的 Recovery ZIP 生成和 boot/vendor_boot 写入脚本；不再强行修改 boot header version，也不把生成的 boot/vendor_boot 仅凭头部/大小检查作为可刷镜像。当前 Artifact 仅用于构建产物审计，不可直接刷入手机。后续如要生成可启动镜像，必须基于目标 ROM 的匹配启动镜像进行 repack，并通过静态检查及真机验证。
+当前暂停 Monitor raw-TX/注入补丁，构建固定源码里的内核和原始 QCA6490 驱动。已移除未经启动链验证的 Recovery ZIP 生成和 boot/vendor_boot 写入脚本；不再强行修改 boot header version，也不把生成的 boot/vendor_boot 仅凭头部/大小检查作为可刷镜像。当前工作流会生成 kernel-only Recovery ZIP，但尚未完成真机启动验证。ZIP 保留设备当前 boot ramdisk/header，并且只写当前活动槽 boot；不能据此承诺百分之百开机。首次刷入前必须备份原厂 boot，并确保有可用 Recovery/fastboot 回滚路径。
