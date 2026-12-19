@@ -34,6 +34,16 @@ patch_vbmeta_flag=0;
 
 固定版本 AnyKernel3（`41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1`）的 `tools/ak3-core.sh` 读取的是大写变量 `BLOCK`、`IS_SLOT_DEVICE`、`RAMDISK_COMPRESSION`、`PATCH_VBMETA_FLAG`。小写变量不会配置 AnyKernel3 的目标分区，最终触发分区识别失败。
 
+## 基于 Run #19 现有内核的本地修正版
+
+在不编译内核、不运行 GitHub Actions 的前提下，已从 Run #19 Artifact 中取出原 Recovery ZIP，只修正 `anykernel.sh` 的 AnyKernel3 配置并重新打包：
+
+- 文件：`cupid-kernel-5.10.43-REC-FIXED.zip`
+- SHA256：`a6f66e499cf96984f2f9f8e334a8008858a7ac8e7234ed7fbb53657711c48098`
+- ZIP CRC、脚本语法、必需文件、可执行权限、Image 字节一致性检查均通过。
+- 内核 Image 与 Run #19 原包完全一致，没有重新编译或修改。
+- 该修正版只解决安装脚本的分区识别配置，不代表真机 ABI 和启动兼容性已验证。
+
 ## 本次修复设计
 
 新安装脚本采用：
