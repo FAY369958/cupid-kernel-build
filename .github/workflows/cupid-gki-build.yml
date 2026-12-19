@@ -321,6 +321,8 @@ jobs:
             echo "::error::Kernel image conversion produced no output."
             exit 1
           fi
+          KERNEL_PAYLOAD="$(find "$AK3" -maxdepth 1 -type f \\( -name 'Image' -o -name 'Image.gz' \\) -print -quit)"
+          test -n "$KERNEL_PAYLOAD"
           case "$(basename "$KERNEL_PAYLOAD")" in
             Image.gz)
               gzip -t "$KERNEL_PAYLOAD"
