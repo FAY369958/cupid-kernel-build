@@ -56,6 +56,19 @@ jobs:
             echo "VMLINUX_BYTES=$(wc -c < "$KDIR/vmlinux")"
           } | tee "$REPORT"
 
+          {
+            echo
+            echo "===== DDK CONFIG MODVERSION FLAGS ====="
+            if [ -s "$KDIR/.config" ]; then
+              grep -E '^CONFIG_(MODVERSIONS|EXTENDED_MODVERSIONS|MODULE_REL_CRCS|TRIM_UNUSED_KSYMS|CFI_CLANG|LTO_CLANG)=' "$KDIR/.config" || true
+            else
+              echo "DDK .config missing"
+            fi
+            echo
+            echo "===== DDK SYMBOL CRC COUNTS ====="
+            awk 'BEGIN { total=0; nonzero=0; zero=0 } NF>=3 { total++; if ($1 ~ /^0x0+$/) zero++; else nonzero++ } END { printf "TOTAL=%d NONZERO_CRC=%d ZERO_CRC=%d\\n", total, nonzero, zero }' "$KDIR/Module.symvers"
+          } 2>&1 | tee -a "$REPORT"
+
           make -C "$KDIR" \
             M="$SRC/vendor" \
             LKM4CTR_LOG_DMESG=y \
@@ -78,12 +91,27 @@ jobs:
             "$READELF" -S "$OUT/lkm4ctr.ko" | grep -E '__versions|\.modinfo' || true
             "$READELF" -x __versions "$OUT/lkm4ctr.ko"
             echo
+            echo "===== MODPOST OUTPUT SYMBOLS ====="
+            if [ -s "$SRC/vendor/Module.symvers" ]; then
+              echo "VENDOR_MODULE_SYMVERS_LINES=$(wc -l < "$SRC/vendor/Module.symvers")"
+            else
+              echo "VENDOR_MODULE_SYMVERS_MISSING_OR_EMPTY"
+            fi
+            echo
             echo "===== UNRESOLVED SYMBOL REFERENCES ====="
             nm -u "$OUT/lkm4ctr.ko" || true
           } 2>&1 | tee -a "$REPORT"
 
+          VERS_SIZE=$("$READELF" -SW "$OUT/lkm4ctr.ko" | awk '$2=="__versions" {print $6; exit}')
+          echo "MODULE_VERSIONS_SECTION_SIZE_HEX=\${VERS_SIZE:-MISSING}" | tee -a "$REPORT"
+          if [ -z "$VERS_SIZE" ] || [ "$VERS_SIZE" = "000000" ] || [ "$VERS_SIZE" = "00000000" ]; then
+            echo "FAIL-CLOSED: __versions is absent or empty; refusing to label this module ABI-audited." | tee -a "$REPORT"
+            exit 1
+          fi
+
           echo
-          echo "PASS: standalone module build completed."
+          echo "PASS: standalone module built and contains a non-empty __versions section."
+          echo "This still does not establish compatibility with the stock Cupid kernel."
           echo "No kernel Image, boot image, dtbo, vendor_boot, flash ZIP, or install step was run."
 
       - name: Upload only lkm4ctr.ko and audit report
