@@ -1,0 +1,97 @@
+name: lkm4ctr module-only build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lkm4ctr-module-only
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build standalone lkm4ctr.ko for android12-5.10
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: ghcr.io/ylarod/ddk-min:android12-5.10-20260828
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v4
+
+      - name: Fetch official lkm4ctr 4.0.5 source
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --branch 4.0.5 \
+            https://github.com/cyanmint/lkm4ctr.git \
+            "$RUNNER_TEMP/lkm4ctr"
+          test -f "$RUNNER_TEMP/lkm4ctr/vendor/Makefile"
+          git -C "$RUNNER_TEMP/lkm4ctr" describe --tags --exact-match
+
+      - name: Verify DDK inputs and build only the module
+        shell: bash
+        run: |
+          set -euo pipefail
+          KMI=android12-5.10
+          KDIR="/opt/ddk/kdir/$KMI"
+          SRC="$RUNNER_TEMP/lkm4ctr"
+          OUT="$GITHUB_WORKSPACE/module-out"
+          REPORT="$OUT/build-audit.txt"
+
+          test -d "$KDIR"
+          test -s "$KDIR/Module.symvers"
+          test -s "$KDIR/vmlinux"
+          test -s "$KDIR/include/config/kernel.release"
+          mkdir -p "$OUT"
+
+          {
+            echo "TARGET_KMI=$KMI"
+            echo "DDK_KERNEL_RELEASE=$(cat "$KDIR/include/config/kernel.release")"
+            echo "SOURCE_TAG=$(git -C "$SRC" describe --tags --exact-match)"
+            echo "SOURCE_COMMIT=$(git -C "$SRC" rev-parse HEAD)"
+            echo "MODULE_SYMVERS_BYTES=$(wc -c < "$KDIR/Module.symvers")"
+            echo "VMLINUX_BYTES=$(wc -c < "$KDIR/vmlinux")"
+          } | tee "$REPORT"
+
+          make -C "$KDIR" \
+            M="$SRC/vendor" \
+            LKM4CTR_LOG_DMESG=y \
+            modules -j"$(nproc)"
+
+          test -s "$SRC/vendor/lkm4ctr.ko"
+          install -m 0644 "$SRC/vendor/lkm4ctr.ko" "$OUT/lkm4ctr.ko"
+
+          READELF="$(command -v llvm-readelf || command -v readelf)"
+          {
+            echo
+            echo "===== MODULE FILE ====="
+            file "$OUT/lkm4ctr.ko"
+            sha256sum "$OUT/lkm4ctr.ko"
+            echo
+            echo "===== MODULE METADATA ====="
+            "$READELF" -p .modinfo "$OUT/lkm4ctr.ko"
+            echo
+            echo "===== MODULE VERSIONS SECTION ====="
+            "$READELF" -S "$OUT/lkm4ctr.ko" | grep -E '__versions|\.modinfo' || true
+            "$READELF" -x __versions "$OUT/lkm4ctr.ko"
+            echo
+            echo "===== UNRESOLVED SYMBOL REFERENCES ====="
+            nm -u "$OUT/lkm4ctr.ko" || true
+          } 2>&1 | tee -a "$REPORT"
+
+          echo
+          echo "PASS: standalone module build completed."
+          echo "No kernel Image, boot image, dtbo, vendor_boot, flash ZIP, or install step was run."
+
+      - name: Upload only lkm4ctr.ko and audit report
+        uses: actions/upload-artifact@v4
+        with:
+          name: lkm4ctr-android12-5.10-module-only
+          path: |
+            module-out/lkm4ctr.ko
+            module-out/build-audit.txt
+          if-no-files-found: error
+          retention-days: 7
