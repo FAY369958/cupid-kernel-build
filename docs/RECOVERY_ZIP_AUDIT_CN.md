@@ -16,7 +16,7 @@
 - Artifact ID：`17295249226`
 - Artifact SHA256：`a10400764561b04a3e26e9139890e4eb7fc81b4370782ffd64537050b5dcfdfd`
 - Recovery ZIP：`cupid-kernel-5.10.43-REC.zip`
-- Recovery ZIP 大小：18,839,237 bytes
+- Recovery ZIP 大小：18,839,307 bytes
 - Recovery ZIP SHA256：`237d27d0c9b52d003ec95afc31197bccb97a0c5abfa3592d491259d338dbd9cc`
 
 原始 Artifact 和内层 Recovery ZIP 均通过 ZIP CRC 完整性检查，内层包含 Image、AnyKernel3 核心、magiskboot、update-binary 和 LICENSE，关键可执行文件权限也保留正确。
