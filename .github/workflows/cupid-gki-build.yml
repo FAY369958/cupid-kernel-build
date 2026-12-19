@@ -223,6 +223,27 @@ jobs:
           echo "===== QCA6490 MODULE METADATA =====" | tee "$REPORT/qca6490-module-metadata.txt"
           "$LLVM_READELF" -p .modinfo "$QCA_PACKAGED" | tee -a "$REPORT/qca6490-module-metadata.txt"
 
+          # Preserve ABI evidence for comparison with the stock module from the phone.
+          # Do not infer compatibility from vermagic alone.
+          ABI_DIR="$REPORT/abi-evidence"
+          mkdir -p "$ABI_DIR/module-symvers"
+          find "$ROOT/out" -type f -name Module.symvers -print0 |
+          while IFS= read -r -d "" symvers; do
+            rel="${symvers#"$ROOT/out/"}"
+            safe="${rel//\//__}"
+            install -D "$symvers" "$ABI_DIR/module-symvers/$safe"
+          done
+          "$LLVM_READELF" -x __versions "$QCA_PACKAGED" > "$ABI_DIR/qca6490-versions-section.txt" 2>&1 || true
+          "$LLVM_READELF" -S "$QCA_PACKAGED" > "$ABI_DIR/qca6490-section-index.txt"
+          {
+            echo "===== ABI EVIDENCE INVENTORY ====="
+            find "$ABI_DIR" -type f -printf '%P %s bytes\n' | sort
+            echo "===== MODULE.SYMVERS COUNT ====="
+            find "$ABI_DIR/module-symvers" -type f -name '*Module.symvers' | wc -l
+            echo "===== CONFIG MODVERSIONS ====="
+            grep -H '^CONFIG_MODVERSIONS=' "$REPORT"/configs/* 2>/dev/null || true
+          } | tee "$REPORT/abi-evidence-inventory.txt"
+
           # Report kernel-image release versus external QCA module vermagic.
           # A mismatch must never be silently presented as proven compatibility.
           KERNEL_RELEASE_FILE="$ROOT/out/msm-kernel-cupid/gki_kernel/common/include/config/kernel.release"
