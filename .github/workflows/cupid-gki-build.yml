@@ -94,7 +94,7 @@ jobs:
               if free < minimum_kb:
                   raise SystemExit("STOP: free disk below 20 GiB")
               subprocess.run(
-                  ["repo", "sync", "-j1", "--fail-fast", "--no-tags",
+                  ["repo", "sync", "--fail-fast", "--no-tags",
                    "--optimized-fetch", "--prune", "--force-sync", path],
                   check=True,
               )
@@ -102,19 +102,6 @@ jobs:
                   raise SystemExit("STOP: free disk below 20 GiB")
           print("PASS: all pinned manifest projects synced.", flush=True)
           PY
-
-      - name: Align LTO with stock Cupid kernel
-        shell: bash
-        run: |
-          set -euo pipefail
-          SCRIPT="$RUNNER_TEMP/cupid-source/kernel_platform/script/build.sh"
-          test -f "$SCRIPT"
-          echo "===== LTO BASELINE PATCH ====="
-          grep -Fqx 'export LTO=thin' "$SCRIPT"
-          sed -i 's/^export LTO=thin$/export LTO=full/' "$SCRIPT"
-          grep -Fqx 'export LTO=full' "$SCRIPT"
-          ! grep -Fq 'export LTO=thin' "$SCRIPT"
-          echo "PASS: build script now requests FULL LTO to match stock Cupid config."
 
       - name: Validate Cupid GKI build entrypoint
         shell: bash
@@ -126,74 +113,26 @@ jobs:
           test -f "$SRC/kernel_platform/common/build.config.msm.cupid"
           test -f "$SRC/kernel_platform/msm-kernel/arch/arm64/configs/vendor/cupid_GKI.config"
           grep -q 'qcacld-3.0/.qca6490' "$SRC/build.sh"
-          grep -q 'LTO=full' "$SRC/build.sh"
           CLANG="$SRC/kernel_platform/prebuilts-master/clang/host/linux-x86/clang-r416183b/bin/clang"
           test -x "$CLANG"
           "$CLANG" --version | head -n 1
           echo "PASS: Cupid build script, GKI config, QCA6490 module path, and pinned Clang toolchain found."
 
-      - name: Free disposable caches and add temporary build swap
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "===== SAFE CACHE CLEANUP ====="
-          sudo apt-get clean
-          rm -rf "$HOME/.cache/pip" "$HOME/.npm" "$HOME/.cache/yarn" "$HOME/.cache/pnpm"
-          if command -v docker >/dev/null 2>&1; then
-            docker system prune -af || true
-            docker builder prune -af || true
-          fi
-          echo "===== DISK BEFORE EXTRA SWAP ====="
-          df -h "$RUNNER_TEMP"
-          FREE_KB=$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')
-          SWAPFILE="$RUNNER_TEMP/cupid-extra.swap"
-          SWAP_GB=0
-          # Keep at least 20 GiB free for the kernel source/build outputs.
-          if [ "$FREE_KB" -ge $((36 * 1024 * 1024)) ]; then
-            SWAP_GB=12
-          elif [ "$FREE_KB" -ge $((28 * 1024 * 1024)) ]; then
-            SWAP_GB=8
-          elif [ "$FREE_KB" -ge $((24 * 1024 * 1024)) ]; then
-            SWAP_GB=4
-          fi
-          if [ "$SWAP_GB" -gt 0 ]; then
-            echo "Creating ${SWAP_GB} GiB temporary swap file."
-            if sudo fallocate -l "${SWAP_GB}G" "$SWAPFILE" &&
-               sudo chmod 600 "$SWAPFILE" &&
-               sudo mkswap "$SWAPFILE" &&
-               sudo swapon "$SWAPFILE"; then
-              echo "EXTRA_SWAP=ENABLED"
-              sudo sysctl -w vm.swappiness=80
-            else
-              echo "::warning::Could not enable extra swap; continuing with runner-provided memory/swap."
-              sudo swapoff "$SWAPFILE" 2>/dev/null || true
-              sudo rm -f "$SWAPFILE"
-            fi
-          else
-            echo "::warning::Not enough free disk to add swap while preserving 20 GiB for the build; no extra swap created."
-          fi
-          echo "===== MEMORY AFTER PREPARATION ====="
-          free -h
-          swapon --show
-          df -h "$RUNNER_TEMP"
       - name: Build Cupid GKI kernel and external modules
         shell: bash
         run: |
           set -euo pipefail
           ROOT="$RUNNER_TEMP/cupid-source"
           cd "$ROOT"
-          export MAKEFLAGS="-j4"
           export KBUILD_BUILD_USER="github-actions"
           export KBUILD_BUILD_HOST="cupid-gki-runner"
-          ulimit -n 65536
 
           # The upstream script calls mktemp under this product directory.
           # Create it first so a missing parent cannot produce a noisy warning.
           mkdir -p "$ROOT/out/target/product/cupid"
 
           echo "===== BUILD START ====="
-          echo "LTO_MODE=FULL"
-          echo "MAKEFLAGS=$MAKEFLAGS"
+          echo "LTO_MODE=UPSTREAM_DEFAULT"
           date -u
           df -h "$RUNNER_TEMP"
           free -h
@@ -208,7 +147,7 @@ jobs:
           mkdir -p "$REPORT"
           RESOURCE_LOG="$REPORT/cupid-lto-resource.log"
 
-          # Stream lightweight telemetry while the FULL-LTO linker runs.
+          # Stream lightweight telemetry while the kernel linker runs.
           # This is deliberately inside the build step: a runner shutdown may
           # prevent later if: always() steps from executing.
           resource_monitor() {
@@ -254,19 +193,6 @@ jobs:
           done
           exit "$BUILD_RC"
 
-      - name: Remove temporary build swap
-        if: always()
-        shell: bash
-        run: |
-          set +e
-          SWAPFILE="$RUNNER_TEMP/cupid-extra.swap"
-          if sudo swapon --noheadings --show=NAME | grep -Fxq "$SWAPFILE"; then
-            sudo swapoff "$SWAPFILE"
-          fi
-          sudo rm -f "$SWAPFILE"
-          echo "===== RUNNER MEMORY AFTER SWAP CLEANUP ====="
-          free -h
-          swapon --show || true
       - name: Verify generated kernel outputs
         if: success()
         shell: bash
