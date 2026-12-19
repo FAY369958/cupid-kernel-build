@@ -311,8 +311,10 @@ jobs:
             echo "::error::Kernel Image is too large for the 192 MiB stock boot partition."
             exit 1
           fi
-          file "$AK3/Image" | tee -a "$REPORT/recovery-zip-build.txt"
-          echo "Raw kernel Image bytes: $IMAGE_BYTES" | tee -a "$REPORT/recovery-zip-build.txt"
+          KERNEL_PAYLOAD="$(find "$AK3" -maxdepth 1 -type f \\( -name 'Image' -o -name 'Image.gz' \\) -print -quit)"
+          test -n "$KERNEL_PAYLOAD"
+          file "$KERNEL_PAYLOAD" | tee -a "$REPORT/recovery-zip-build.txt"
+          echo "Kernel payload bytes: $IMAGE_BYTES" | tee -a "$REPORT/recovery-zip-build.txt"
 
           # Kernel-only install: retain the phone's existing boot ramdisk and all
           # unrelated partitions. Do not flash vendor_boot, dtbo, vbmeta or modules.
