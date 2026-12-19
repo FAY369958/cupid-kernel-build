@@ -4,7 +4,8 @@
 
 - 本次修复分支：`fix/recovery-zip-no-autobuild`
 - 基线提交：`4f6b650953997a9b273eefa36b637402d9c46b17`
-- 修复提交：`a941015f40886b89e4c4841598ed959241554773`
+- 首次 workflow 修复提交：`a941015f40886b89e4c4841598ed959241554773`
+- 安装包静态检查加固提交：`da39ea6f63879dbae86f63f5e28abd07c6d79089`
 - **没有启动构建；此分支的提交不会匹配仅限 main 的 push 触发规则。**
 - workflow 已改为仅允许 `workflow_dispatch` 手动启动。必须得到用户明确确认后才能手动构建。
 
