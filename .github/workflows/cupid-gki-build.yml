@@ -274,9 +274,9 @@ jobs:
           ROOT="$RUNNER_TEMP/cupid-source"
           REPORT="$RUNNER_TEMP/cupid-build-report"
           PACKAGE="$REPORT/kernel-package"
-          IMAGE="$(find "$PACKAGE" -maxdepth 1 -type f -name 'Image.lz4' -print -quit)"
+          IMAGE="$(find "$PACKAGE" -maxdepth 1 -type f \\( -name 'Image.lz4' -o -name 'Image.gz' -o -name 'Image' \\) -print -quit)"
           if [ -z "$IMAGE" ]; then
-            echo "::error::Expected Image.lz4 was not packaged; refusing to create a ZIP."
+            echo "::error::No supported kernel Image was packaged; refusing to create a ZIP."
             exit 1
           fi
 
@@ -290,10 +290,22 @@ jobs:
           AK3_COMMIT="$(git -C "$AK3" rev-parse HEAD)"
           echo "AnyKernel3 commit: $AK3_COMMIT" | tee "$REPORT/recovery-zip-build.txt"
 
-          # Convert the build system's LZ4-compressed kernel to a raw ARM64 Image.
-          lz4 -d -f "$IMAGE" "$AK3/Image"
-          test -s "$AK3/Image"
-          IMAGE_BYTES="$(stat -c %s "$AK3/Image")"
+          # Use the kernel in its correct format; AnyKernel3/magiskboot handles
+          # compressed and uncompressed ARM64 kernel payloads.
+          case "$(basename "$IMAGE")" in
+            Image.lz4) lz4 -d -f "$IMAGE" "$AK3/Image" ;;
+            Image.gz) cp "$IMAGE" "$AK3/Image.gz" ;;
+            Image) cp "$IMAGE" "$AK3/Image" ;;
+            *) echo "::error::Unsupported kernel image format."; exit 1 ;;
+          esac
+          if [ -f "$AK3/Image" ]; then
+            IMAGE_BYTES="$(stat -c %s "$AK3/Image")"
+          elif [ -f "$AK3/Image.gz" ]; then
+            IMAGE_BYTES="$(stat -c %s "$AK3/Image.gz")"
+          else
+            echo "::error::Kernel image conversion produced no output."
+            exit 1
+          fi
           BOOT_PARTITION_BYTES=201326592
           if [ "$IMAGE_BYTES" -ge "$BOOT_PARTITION_BYTES" ]; then
             echo "::error::Kernel Image is too large for the 192 MiB stock boot partition."
