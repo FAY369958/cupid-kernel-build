@@ -95,6 +95,9 @@ Recovery ZIP 不包含这个新编译的 qca6490.ko，也不会替换手机上�
 
 因此，**ZIP 结构修复通过不等于真机启动已验证，更不能保证绝对不会出错**。在 ABI 审核和回滚准备完成前，不要把 Run #19 原 ZIP 或尚未构建的新 ZIP 当作已验证可刷包。
 
+补充的离线 ABI 检查：从 Run #19 Artifact 提取的 QCA6490 模块包含 507 条 `__versions` 符号版本记录；逐条与该构建的 `msm-kernel-cupid/dist/Module.symvers` 比对，507 条均找到且 CRC 一致。这证明该次构建生成的 QCA 模块与该构建的符号表一致，但**不能替代与手机当前 vendor 分区原版 qca6490.ko 的比较**。同时，Artifact 报告中的 QCA 模块 vermagic 与内核 Image release 字符串仍不同，因此仍保留 REVIEW_REQUIRED，不得据此宣称手机现有模块可直接加载。
+
+
 ## Run #20
 
 - Run ID：`50456834258`
