@@ -373,6 +373,17 @@ jobs:
 
           . tools/ak3-core.sh;
 
+          # Fail closed unless AnyKernel3 resolved a real A/B active boot slot.
+          case "$SLOT" in
+            _a|_b) ;;
+            *) abort "Cannot verify active A/B slot. Aborting without flashing." ;;
+          esac
+          case "$BLOCK" in
+            */boot"$SLOT") ;;
+            *) abort "Resolved target is not the active boot partition. Aborting without flashing." ;;
+          esac
+          [ -e "$BLOCK" ] || abort "Resolved active boot partition does not exist. Aborting without flashing."
+
           # Only replace the kernel payload. Keep the existing boot ramdisk,
           # header metadata, vendor_boot, dtbo, vbmeta and vendor module partitions.
           split_boot;
@@ -389,6 +400,8 @@ jobs:
           grep -Fqx 'SLOT_SELECT=active;' "$AK3/anykernel.sh"
           grep -Fqx 'RAMDISK_COMPRESSION=auto;' "$AK3/anykernel.sh"
           grep -Fqx 'PATCH_VBMETA_FLAG=0;' "$AK3/anykernel.sh"
+          grep -Fq 'Cannot verify active A/B slot' "$AK3/anykernel.sh"
+          grep -Fq 'Resolved target is not the active boot partition' "$AK3/anykernel.sh"
           if grep -Eq '^(block|is_slot_device|slot_select|ramdisk_compression|patch_vbmeta_flag)=' "$AK3/anykernel.sh"; then
             echo "::error::AnyKernel3 installer contains an invalid lowercase configuration variable."
             exit 1
@@ -426,6 +439,12 @@ jobs:
           grep -Fqx 'BLOCK=boot;' "$VERIFY/anykernel.sh"
           grep -Fqx 'IS_SLOT_DEVICE=1;' "$VERIFY/anykernel.sh"
           grep -Fqx 'SLOT_SELECT=active;' "$VERIFY/anykernel.sh"
+          grep -Fq 'Cannot verify active A/B slot' "$VERIFY/anykernel.sh"
+          grep -Fq 'Resolved target is not the active boot partition' "$VERIFY/anykernel.sh"
+          if find "$VERIFY" -type f -name '*.ko' -print -quit | grep -q .; then
+            echo "::error::Kernel-only Recovery ZIP unexpectedly contains a kernel module."
+            exit 1
+          fi
           if find "$VERIFY/modules" -type f ! -name placeholder -print -quit | grep -q .; then
             echo "::error::Kernel-only ZIP unexpectedly contains installable modules."
             exit 1
