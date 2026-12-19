@@ -1,9 +1,7 @@
 name: Cupid GKI kernel build
 
 on:
-  # Allow a repository push to start the requested cloud build.
-  push:
-    branches: [main]
+  # Manual-only by design. Pushes, commits, and merges must never start a build.
   workflow_dispatch:
 
 permissions:
@@ -287,9 +285,14 @@ jobs:
           git clone --no-checkout https://github.com/osm0sis/AnyKernel3.git "$AK3"
           git -C "$AK3" fetch --depth=1 origin 41f04bdb4ee30a44e429c2c1131d5e8bb32b15f1
           git -C "$AK3" checkout --detach FETCH_HEAD
+          test -s "$AK3/LICENSE"
           test -s "$AK3/META-INF/com/google/android/update-binary"
+          test -s "$AK3/META-INF/com/google/android/updater-script"
           test -s "$AK3/tools/ak3-core.sh"
           test -s "$AK3/tools/magiskboot"
+          for executable in "$AK3/META-INF/com/google/android/update-binary" "$AK3/tools/ak3-core.sh" "$AK3/tools/magiskboot" "$AK3/tools/busybox"; do
+            test -x "$executable" || { echo "::error::Required AnyKernel3 executable is missing execute permission: $executable"; exit 1; }
+          done
           AK3_COMMIT="$(git -C "$AK3" rev-parse HEAD)"
           echo "AnyKernel3 commit: $AK3_COMMIT" | tee "$REPORT/recovery-zip-build.txt"
 
@@ -343,11 +346,14 @@ jobs:
           device.name2=2201123C
           '; }
 
-          # AnyKernel3 core reads these configuration variables in UPPERCASE.
-          # The previous lowercase names were ignored, so BLOCK stayed unset and
-          # setup_ak aborted with "Unable to determine partition".
-          BLOCK=/dev/block/by-name/boot;
+          # AnyKernel3 configuration is case-sensitive and uses UPPERCASE.
+          # Use the partition name (not a hard-coded by-name path) so AK3 can
+          # resolve either /dev/block/by-name or /dev/block/bootdevice/by-name.
+          # IS_SLOT_DEVICE + SLOT_SELECT=active restricts the target to the
+          # currently active A/B boot slot. No other partition is flashed.
+          BLOCK=boot;
           IS_SLOT_DEVICE=1;
+          SLOT_SELECT=active;
           RAMDISK_COMPRESSION=auto;
           PATCH_VBMETA_FLAG=0;
 
@@ -359,10 +365,63 @@ jobs:
           flash_boot;
           AK3SCRIPT
 
+          # Fail closed if the generated installer regresses to lowercase
+          # variables, loses active-slot selection, or starts writing another
+          # partition. These checks do not execute the flashing script.
+          bash -n "$AK3/anykernel.sh"
+          grep -Fqx 'BLOCK=boot;' "$AK3/anykernel.sh"
+          grep -Fqx 'IS_SLOT_DEVICE=1;' "$AK3/anykernel.sh"
+          grep -Fqx 'SLOT_SELECT=active;' "$AK3/anykernel.sh"
+          grep -Fqx 'RAMDISK_COMPRESSION=auto;' "$AK3/anykernel.sh"
+          grep -Fqx 'PATCH_VBMETA_FLAG=0;' "$AK3/anykernel.sh"
+          if grep -Eq '^(block|is_slot_device|slot_select|ramdisk_compression|patch_vbmeta_flag)=' "$AK3/anykernel.sh"; then
+            echo "::error::AnyKernel3 installer contains an invalid lowercase configuration variable."
+            exit 1
+          fi
+          if grep -Eq '^[[:space:]]*(flash_generic|write_boot)[[:space:]]*;' "$AK3/anykernel.sh"; then
+            echo "::error::Kernel-only installer unexpectedly requests a generic or multi-partition flash."
+            exit 1
+          fi
+
           OUT="$REPORT/cupid-kernel-5.10.43-REC.zip"
           (cd "$AK3" && zip -qr9 "$OUT" . -x '.git/*' 'README.md' '.github/*')
-          unzip -t "$OUT" | tail -n 2
-          unzip -l "$OUT" | grep -E 'META-INF/com/google/android/update-binary|tools/ak3-core.sh|tools/magiskboot|anykernel.sh|Image$|LICENSE'
+          unzip -t "$OUT" > "$REPORT/recovery-zip-integrity.txt"
+          tail -n 2 "$REPORT/recovery-zip-integrity.txt"
+
+          # Inspect the archive after extraction: this verifies the actual ZIP
+          # contents and executable mode bits, not merely the source directory.
+          VERIFY="$RUNNER_TEMP/cupid-rec-zip-verify"
+          rm -rf "$VERIFY"
+          mkdir -p "$VERIFY"
+          unzip -q "$OUT" -d "$VERIFY"
+          for required in             "$VERIFY/LICENSE"             "$VERIFY/Image"             "$VERIFY/anykernel.sh"             "$VERIFY/tools/ak3-core.sh"             "$VERIFY/tools/magiskboot"             "$VERIFY/tools/busybox"             "$VERIFY/META-INF/com/google/android/update-binary"             "$VERIFY/META-INF/com/google/android/updater-script"; do
+            test -s "$required" || { echo "::error::Recovery ZIP is missing required file: $required"; exit 1; }
+          done
+          for executable in             "$VERIFY/anykernel.sh"             "$VERIFY/tools/ak3-core.sh"             "$VERIFY/tools/magiskboot"             "$VERIFY/tools/busybox"             "$VERIFY/META-INF/com/google/android/update-binary"; do
+            test -x "$executable" || { echo "::error::Recovery ZIP lost executable permission: $executable"; exit 1; }
+          done
+          cmp -s "$VERIFY/Image" "$AK3/Image"
+          bash -n "$VERIFY/anykernel.sh"
+          grep -Fqx 'BLOCK=boot;' "$VERIFY/anykernel.sh"
+          grep -Fqx 'IS_SLOT_DEVICE=1;' "$VERIFY/anykernel.sh"
+          grep -Fqx 'SLOT_SELECT=active;' "$VERIFY/anykernel.sh"
+          if find "$VERIFY/modules" -type f ! -name placeholder -print -quit | grep -q .; then
+            echo "::error::Kernel-only ZIP unexpectedly contains installable modules."
+            exit 1
+          fi
+          {
+            echo "ZIP_CONTENTS=PASS"
+            echo "ZIP_EXECUTABLE_MODES=PASS"
+            echo "KERNEL_PAYLOAD_MATCH=PASS"
+            echo "DEVICE=cupid"
+            echo "TARGET=active boot slot only (AnyKernel3 resolves the by-name path)"
+            echo "VENDOR_BOOT=NOT_WRITTEN"
+            echo "DTBO=NOT_WRITTEN"
+            echo "VBMETA=NOT_WRITTEN"
+            echo "VENDOR_MODULES=NOT_WRITTEN"
+            echo "ABI_STATUS=NOT_YET_VERIFIED_AGAINST_THIS_PHONE_STOCK_MODULES"
+          } | tee "$REPORT/recovery-zip-validation.txt"
+
           test -s "$OUT"
           sha256sum "$OUT" | tee -a "$REPORT/recovery-zip-build.txt"
           echo "RECOVERY_ZIP=$OUT" | tee -a "$REPORT/recovery-zip-build.txt"
