@@ -16,7 +16,7 @@
 - Artifact ID：`17295249226`
 - Artifact SHA256：`a10400764561b04a3e26e9139890e4eb7fc81b4370782ffd64537050b5dcfdfd`
 - Recovery ZIP：`cupid-kernel-5.10.43-REC.zip`
-- Recovery ZIP 大小：18,839,307 bytes
+- Recovery ZIP 大小：18,823,630 bytes
 - Recovery ZIP SHA256：`237d27d0c9b52d003ec95afc31197bccb97a0c5abfa3592d491259d338dbd9cc`
 
 原始 Artifact 和内层 Recovery ZIP 均通过 ZIP CRC 完整性检查，内层包含 Image、AnyKernel3 核心、magiskboot、update-binary 和 LICENSE，关键可执行文件权限也保留正确。
@@ -38,11 +38,14 @@ patch_vbmeta_flag=0;
 
 在不编译内核、不运行 GitHub Actions 的前提下，已从 Run #19 Artifact 中取出原 Recovery ZIP，只修正 `anykernel.sh` 的 AnyKernel3 配置并重新打包：
 
-- 文件：`cupid-kernel-5.10.43-REC-FIXED.zip`
-- SHA256：`a6f66e499cf96984f2f9f8e334a8008858a7ac8e7234ed7fbb53657711c48098`
+- 文件：`cupid-kernel-5.10.43-REC-FIXED-SLOTGUARD.zip`
+- SHA256：`afb045e6fc52431d503d3b39d264519e13468607940a7f3f0d387063037e210e`
 - ZIP CRC、脚本语法、必需文件、可执行权限、Image 字节一致性检查均通过。
 - 内核 Image 与 Run #19 原包完全一致，没有重新编译或修改。
 - 该修正版只解决安装脚本的分区识别配置，不代表真机 ABI 和启动兼容性已验证。
+
+
+本地修正版另加入 fail-closed 检查：AnyKernel3 完成槽位和分区解析后，必须确认 `SLOT` 是 `_a` 或 `_b`，且解析出的目标路径以 `/boot_a` 或 `/boot_b` 结尾；否则在写入前中止。该保护已加入构建脚本模板。
 
 ## 本次修复设计
 
