@@ -266,6 +266,79 @@ jobs:
           echo "===== PACKAGED MODULE INVENTORY =====" | tee "$REPORT/module-inventory.txt"
           find "$PACKAGE/modules" -type f -name '*.ko' -printf '%f %p\n' | sort | tee -a "$REPORT/module-inventory.txt"
           find "$PACKAGE" -type f -printf '%P %s bytes\n' | sort | tee "$REPORT/package-files.txt"
+      - name: Build Recovery flashable AnyKernel3 ZIP
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROOT="$RUNNER_TEMP/cupid-source"
+          REPORT="$RUNNER_TEMP/cupid-build-report"
+          PACKAGE="$REPORT/kernel-package"
+          IMAGE="$(find "$PACKAGE" -maxdepth 1 -type f -name 'Image.lz4' -print -quit)"
+          if [ -z "$IMAGE" ]; then
+            echo "::error::Expected Image.lz4 was not packaged; refusing to create a ZIP."
+            exit 1
+          fi
+
+          sudo apt-get update
+          sudo apt-get install -y lz4 zip unzip
+          AK3="$RUNNER_TEMP/AnyKernel3"
+          git clone --depth=1 https://github.com/osm0sis/AnyKernel3.git "$AK3"
+          test -s "$AK3/META-INF/com/google/android/update-binary"
+          test -s "$AK3/tools/ak3-core.sh"
+          test -s "$AK3/tools/magiskboot"
+          AK3_COMMIT="$(git -C "$AK3" rev-parse HEAD)"
+          echo "AnyKernel3 commit: $AK3_COMMIT" | tee "$REPORT/recovery-zip-build.txt"
+
+          # Convert the build system's LZ4-compressed kernel to a raw ARM64 Image.
+          lz4 -d -f "$IMAGE" "$AK3/Image"
+          test -s "$AK3/Image"
+          IMAGE_BYTES="$(stat -c %s "$AK3/Image")"
+          BOOT_PARTITION_BYTES=201326592
+          if [ "$IMAGE_BYTES" -ge "$BOOT_PARTITION_BYTES" ]; then
+            echo "::error::Kernel Image is too large for the 192 MiB stock boot partition."
+            exit 1
+          fi
+          file "$AK3/Image" | tee -a "$REPORT/recovery-zip-build.txt"
+          echo "Raw kernel Image bytes: $IMAGE_BYTES" | tee -a "$REPORT/recovery-zip-build.txt"
+
+          # Kernel-only install: retain the phone's existing boot ramdisk and all
+          # unrelated partitions. Do not flash vendor_boot, dtbo, vbmeta or modules.
+          cat > "$AK3/anykernel.sh" <<'AK3SCRIPT'
+          ### Xiaomi 12 (cupid) kernel-only Recovery installer
+          properties() { '
+          kernel.string=Cupid GKI 5.10.43 Android 12
+          do.devicecheck=1
+          do.modules=0
+          do.systemless=0
+          do.cleanup=1
+          do.cleanuponabort=0
+          device.name1=cupid
+          device.name2=2201123C
+          '; }
+
+          BLOCK=/dev/block/by-name/boot;
+          IS_SLOT_DEVICE=1;
+          RAMDISK_COMPRESSION=auto;
+          PATCH_VBMETA_FLAG=0;
+
+          . tools/ak3-core.sh;
+
+          # Only replace the kernel payload. Keep the existing boot ramdisk,
+          # header metadata, vendor_boot, dtbo, vbmeta and vendor module partitions.
+          split_boot;
+          flash_boot;
+          AK3SCRIPT
+
+          OUT="$REPORT/cupid-kernel-5.10.43-REC.zip"
+          (cd "$AK3" && zip -qr9 "$OUT" . -x '.git/*' 'README.md' '.github/*')
+          unzip -t "$OUT" | tail -n 2
+          unzip -l "$OUT" | grep -E 'META-INF/com/google/android/update-binary|tools/ak3-core.sh|tools/magiskboot|anykernel.sh|Image$|LICENSE'
+          test -s "$OUT"
+          sha256sum "$OUT" | tee -a "$REPORT/recovery-zip-build.txt"
+          echo "RECOVERY_ZIP=$OUT" | tee -a "$REPORT/recovery-zip-build.txt"
+          echo "NOTE: ZIP flashes only the active boot slot. It deliberately does not replace vendor_boot, dtbo, vbmeta, or vendor modules." | tee -a "$REPORT/recovery-zip-build.txt"
+
       - name: Upload Cupid GKI build artifacts
         if: always()
         uses: actions/upload-artifact@v4
