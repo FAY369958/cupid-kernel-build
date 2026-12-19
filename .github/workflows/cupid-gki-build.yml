@@ -222,6 +222,26 @@ jobs:
           echo "PASS: kernel image found and packaged: $IMAGE"
           echo "===== QCA6490 MODULE METADATA =====" | tee "$REPORT/qca6490-module-metadata.txt"
           "$LLVM_READELF" -p .modinfo "$QCA_PACKAGED" | tee -a "$REPORT/qca6490-module-metadata.txt"
+
+          # Report kernel-image release versus external QCA module vermagic.
+          # A mismatch must never be silently presented as proven compatibility.
+          KERNEL_RELEASE_FILE="$ROOT/out/msm-kernel-cupid/gki_kernel/common/include/config/kernel.release"
+          KERNEL_RELEASE=""
+          [ ! -f "$KERNEL_RELEASE_FILE" ] || KERNEL_RELEASE="$(tr -d '\r\n' < "$KERNEL_RELEASE_FILE")"
+          QCA_VERMAGIC="$("$LLVM_READELF" -p .modinfo "$QCA_PACKAGED" | grep -o 'vermagic=[^]]*' | head -n 1 | cut -d= -f2-)"
+          {
+            echo "===== KERNEL / QCA6490 ABI IDENTIFIER AUDIT ====="
+            echo "KERNEL_IMAGE_RELEASE=$KERNEL_RELEASE"
+            echo "QCA6490_VERMAGIC=$QCA_VERMAGIC"
+            if [ -n "$KERNEL_RELEASE" ] && [ -n "$QCA_VERMAGIC" ] && [ "${QCA_VERMAGIC%% *}" = "$KERNEL_RELEASE" ]; then
+              echo "ABI_IDENTIFIER_RESULT=EXACT_RELEASE_MATCH"
+            else
+              echo "ABI_IDENTIFIER_RESULT=REVIEW_REQUIRED"
+              echo "WARNING: kernel release and QCA6490 vermagic do not match exactly."
+              echo "Do not install this module or treat it as ABI-compatible until compared with the target phone's loaded kernel and stock vendor module."
+            fi
+          } | tee "$REPORT/kernel-qca-abi-audit.txt"
+
           echo "===== PACKAGED MODULE INVENTORY =====" | tee "$REPORT/module-inventory.txt"
           find "$PACKAGE/modules" -type f -name '*.ko' -printf '%f %p\n' | sort | tee -a "$REPORT/module-inventory.txt"
           find "$PACKAGE" -type f -printf '%P %s bytes\n' | sort | tee "$REPORT/package-files.txt"
