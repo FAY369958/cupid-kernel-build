@@ -132,6 +132,43 @@ jobs:
           "$CLANG" --version | head -n 1
           echo "PASS: Cupid build script, GKI config, QCA6490 module path, and pinned Clang toolchain found."
 
+      - name: Free disposable caches and add temporary build swap
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "===== SAFE CACHE CLEANUP ====="
+          sudo apt-get clean
+          rm -rf "$HOME/.cache/pip"
+          echo "===== DISK BEFORE EXTRA SWAP ====="
+          df -h "$RUNNER_TEMP"
+          FREE_KB=$(df -Pk "$RUNNER_TEMP" | awk 'NR==2 {print $4}')
+          SWAPFILE="$RUNNER_TEMP/cupid-extra.swap"
+          SWAP_GB=0
+          if [ "$FREE_KB" -ge $((16 * 1024 * 1024)) ]; then
+            SWAP_GB=12
+          elif [ "$FREE_KB" -ge $((12 * 1024 * 1024)) ]; then
+            SWAP_GB=8
+          fi
+          if [ "$SWAP_GB" -gt 0 ]; then
+            echo "Creating ${SWAP_GB} GiB temporary swap file."
+            if sudo fallocate -l "${SWAP_GB}G" "$SWAPFILE" &&
+               sudo chmod 600 "$SWAPFILE" &&
+               sudo mkswap "$SWAPFILE" &&
+               sudo swapon "$SWAPFILE"; then
+              echo "EXTRA_SWAP=ENABLED"
+              sudo sysctl -w vm.swappiness=80
+            else
+              echo "::warning::Could not enable extra swap; continuing with runner-provided memory/swap."
+              sudo swapoff "$SWAPFILE" 2>/dev/null || true
+              sudo rm -f "$SWAPFILE"
+            fi
+          else
+            echo "::warning::Not enough free disk to safely create extra swap; preserving at least 12 GiB free."
+          fi
+          echo "===== MEMORY AFTER PREPARATION ====="
+          free -h
+          swapon --show
+          df -h "$RUNNER_TEMP"
       - name: Build Cupid GKI kernel and external modules
         shell: bash
         run: |
@@ -210,6 +247,19 @@ jobs:
           done
           exit "$BUILD_RC"
 
+      - name: Remove temporary build swap
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          SWAPFILE="$RUNNER_TEMP/cupid-extra.swap"
+          if sudo swapon --noheadings --show=NAME | grep -Fxq "$SWAPFILE"; then
+            sudo swapoff "$SWAPFILE"
+          fi
+          sudo rm -f "$SWAPFILE"
+          echo "===== RUNNER MEMORY AFTER SWAP CLEANUP ====="
+          free -h
+          swapon --show || true
       - name: Verify generated kernel outputs
         if: success()
         shell: bash
