@@ -331,7 +331,7 @@ jobs:
           # Select the decoder explicitly; never accept a partial decode.
           case "$(basename "$IMAGE")" in
             Image.lz4)
-              LZ4_MAGIC="$(od -An -tx1 -N4 "$IMAGE" | tr -d ' \\n')"
+              LZ4_MAGIC="$(od -An -tx1 -N4 "$IMAGE" | tr -d '[:space:]')"
               case "$LZ4_MAGIC" in
                 02214c18)
                   # Cupid kernel Image uses legacy LZ4 blocks followed by a
