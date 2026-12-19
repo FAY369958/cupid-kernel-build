@@ -18,6 +18,7 @@
 - [2026-12-18 构建过程、故障修复记录与复用步骤](docs/BUILD_HISTORY_2026-12-18.md)
 - [固定版本 Repo manifest](manifest/pinned-default.xml)
 - [GitHub Actions 构建流程](.github/workflows/cupid-gki-build.yml)
+- [Recovery ZIP 审计与修复记录](docs/RECOVERY_ZIP_AUDIT_CN.md)
 
 ## 当前状态与重要限制
 
