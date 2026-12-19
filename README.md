@@ -21,9 +21,10 @@
 
 ## 当前状态与重要限制
 
-- 2026-12-19：暂时停用 Monitor raw-TX / 注入补丁，只编译固定源码中的内核和原始 QCA6490 驱动；本轮不生成 Recovery 刷写 ZIP。
-- 已移除未经启动链验证的 `boot.img` / `vendor_boot.img` 刷写包脚本。Actions Artifact 仅是编译产物与审计报告，不是可直接刷入的完整启动包。
-- 工作流不再强行把 `BOOT_IMAGE_HEADER_VERSION` 从 3 改成 4，也不再把生成的 boot/vendor_boot 仅凭 magic、header 和分区大小检查就作为可刷镜像。
+- 2026-12-19：工作流已加入 Recovery 可刷 ZIP 生成步骤，使用 AnyKernel3 在刷入时读取设备当前 boot 镜像，只替换 kernel payload。
+- ZIP 仅写入当前活动槽的 `boot` 分区；保留设备现有 boot ramdisk/header，不写入 `vendor_boot`、`dtbo`、`vbmeta` 或 vendor 模块分区。
+- ZIP 构建会检查 Image.lz4 解压结果、Image 大小、AnyKernel3 安装器文件及 ZIP 完整性。Actions 生成 ZIP 不等于真机启动已验证；首次刷入前仍须保留原厂 boot 回滚方案。
+- 工作流不再强行把 `BOOT_IMAGE_HEADER_VERSION` 从 3 改成 4，也不再凭 magic/header/分区大小伪造 boot/vendor_boot。
 
 - 目标：Xiaomi 12 / Qualcomm Snapdragon 8 Gen 1 / `cupid`。
 - 当前源码路线：Android 12 / Linux 5.10。
