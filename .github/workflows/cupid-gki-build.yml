@@ -275,7 +275,7 @@ jobs:
           ROOT="$RUNNER_TEMP/cupid-source"
           REPORT="$RUNNER_TEMP/cupid-build-report"
           PACKAGE="$REPORT/kernel-package"
-          IMAGE="$(find "$PACKAGE" -maxdepth 1 -type f \\( -name 'Image.lz4' -o -name 'Image.gz' -o -name 'Image' \\) -print -quit)"
+          IMAGE="$(find "$PACKAGE" -maxdepth 1 -type f \( -name 'Image.lz4' -o -name 'Image.gz' -o -name 'Image' \) -print -quit)"
           if [ -z "$IMAGE" ]; then
             echo "::error::No supported kernel Image was packaged; refusing to create a ZIP."
             exit 1
@@ -312,7 +312,7 @@ jobs:
             echo "::error::Kernel Image is too large for the 192 MiB stock boot partition."
             exit 1
           fi
-          KERNEL_PAYLOAD="$(find "$AK3" -maxdepth 1 -type f \\( -name 'Image' -o -name 'Image.gz' \\) -print -quit)"
+          KERNEL_PAYLOAD="$(find "$AK3" -maxdepth 1 -type f \( -name 'Image' -o -name 'Image.gz' \) -print -quit)"
           test -n "$KERNEL_PAYLOAD"
           file "$KERNEL_PAYLOAD" | tee -a "$REPORT/recovery-zip-build.txt"
           echo "Kernel payload bytes: $IMAGE_BYTES" | tee -a "$REPORT/recovery-zip-build.txt"
