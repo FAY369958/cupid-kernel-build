@@ -321,7 +321,7 @@ jobs:
             echo "::error::Kernel image conversion produced no output."
             exit 1
           fi
-          KERNEL_PAYLOAD="$(find "$AK3" -maxdepth 1 -type f \\( -name 'Image' -o -name 'Image.gz' \\) -print -quit)"
+          KERNEL_PAYLOAD="$(find "$AK3" -maxdepth 1 -type f \( -name 'Image' -o -name 'Image.gz' \) -print -quit)"
           test -n "$KERNEL_PAYLOAD"
           case "$(basename "$KERNEL_PAYLOAD")" in
             Image.gz)
@@ -341,7 +341,7 @@ jobs:
             echo "::error::Unpacked kernel Image is too large for the 192 MiB stock boot partition."
             exit 1
           fi
-          KERNEL_PAYLOAD="$(find "$AK3" -maxdepth 1 -type f \( -name 'Image' -o -name 'Image.gz' \) -print -quit)"
+
           test -n "$KERNEL_PAYLOAD"
           file "$KERNEL_PAYLOAD" | tee -a "$REPORT/recovery-zip-build.txt"
           echo "Kernel payload bytes: $IMAGE_BYTES" | tee -a "$REPORT/recovery-zip-build.txt"
@@ -358,7 +358,6 @@ jobs:
           do.cleanup=1
           do.cleanuponabort=0
           device.name1=cupid
-          device.name2=2201123C
           '; }
 
           # AnyKernel3 configuration is case-sensitive and uses UPPERCASE.
@@ -418,7 +417,7 @@ jobs:
             test -x "$executable" || { echo "::error::Recovery ZIP lost executable permission: $executable"; exit 1; }
           done
           cmp -s "$VERIFY_KERNEL" "$KERNEL_PAYLOAD"
-          if find "$VERIFY" -maxdepth 2 -type f \\( -name 'boot*.img' -o -name 'vendor_boot*.img' -o -name 'dtbo*.img' -o -name 'vbmeta*.img' \\) -print -quit | grep -q .; then
+          if find "$VERIFY" -maxdepth 2 -type f \( -name 'boot*.img' -o -name 'vendor_boot*.img' -o -name 'dtbo*.img' -o -name 'vbmeta*.img' \) -print -quit | grep -q .; then
             echo "::error::Recovery ZIP unexpectedly contains a prebuilt partition image."
             exit 1
           fi
