@@ -343,12 +343,13 @@ jobs:
           device.name2=2201123C
           '; }
 
-          # AnyKernel3 uses lowercase configuration variables. Let it resolve
-          # the active A/B slot from the standard unsuffixed boot partition.
-          block=/dev/block/by-name/boot;
-          is_slot_device=1;
-          ramdisk_compression=auto;
-          patch_vbmeta_flag=0;
+          # AnyKernel3 core reads these configuration variables in UPPERCASE.
+          # The previous lowercase names were ignored, so BLOCK stayed unset and
+          # setup_ak aborted with "Unable to determine partition".
+          BLOCK=/dev/block/by-name/boot;
+          IS_SLOT_DEVICE=1;
+          RAMDISK_COMPRESSION=auto;
+          PATCH_VBMETA_FLAG=0;
 
           . tools/ak3-core.sh;
 
