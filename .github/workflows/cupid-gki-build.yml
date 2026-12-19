@@ -136,20 +136,73 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cd "$RUNNER_TEMP/cupid-source"
+          ROOT="$RUNNER_TEMP/cupid-source"
+          cd "$ROOT"
           export MAKEFLAGS="-j4"
           export KBUILD_BUILD_USER="github-actions"
           export KBUILD_BUILD_HOST="cupid-gki-runner"
           ulimit -n 65536
+
+          # The upstream script calls mktemp under this product directory.
+          # Create it first so a missing parent cannot produce a noisy warning.
+          mkdir -p "$ROOT/out/target/product/cupid"
+
           echo "===== BUILD START ====="
+          echo "LTO_MODE=FULL"
+          echo "MAKEFLAGS=$MAKEFLAGS"
           date -u
           df -h "$RUNNER_TEMP"
           free -h
+          echo "===== MEMORY PRESSURE BASELINE ====="
+          for f in /proc/pressure/memory /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory/memory.oom_control /sys/fs/cgroup/memory/memory.usage_in_bytes /sys/fs/cgroup/memory/memory.limit_in_bytes; do
+            if [ -r "$f" ]; then echo "--- $f"; cat "$f"; fi
+          done
+
+          # Stream lightweight telemetry while the FULL-LTO linker runs.
+          # This is deliberately inside the build step: a runner shutdown may
+          # prevent later if: always() steps from executing.
+          resource_monitor() {
+            while :; do
+              echo "===== RESOURCE SAMPLE $(date -u +%FT%TZ) ====="
+              grep -E '^(MemTotal|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo || true
+              echo "--- load"; cat /proc/loadavg
+              echo "--- memory pressure"; cat /proc/pressure/memory 2>/dev/null || true
+              echo "--- cgroup v2"; for f in /sys/fs/cgroup/memory.current /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.events; do
+                if [ -r "$f" ]; then echo "[$f]"; cat "$f"; fi
+              done
+              echo "--- cgroup v1"; for f in /sys/fs/cgroup/memory/memory.usage_in_bytes /sys/fs/cgroup/memory/memory.limit_in_bytes /sys/fs/cgroup/memory/memory.oom_control; do
+                if [ -r "$f" ]; then echo "[$f]"; cat "$f"; fi
+              done
+              echo "--- largest processes (RSS KiB)"
+              ps -eo pid,ppid,rss,comm --sort=-rss | head -n 8 || true
+              echo "--- disk"; df -h "$RUNNER_TEMP" | tail -n 1
+              sleep 20
+            done
+          }
+          resource_monitor | tee -a "$RUNNER_TEMP/cupid-lto-resource.log" &
+          MONITOR_PID=$!
+          cleanup_monitor() {
+            kill "$MONITOR_PID" 2>/dev/null || true
+            wait "$MONITOR_PID" 2>/dev/null || true
+          }
+          trap cleanup_monitor EXIT
+
+          set +e
           bash ./build.sh cupid
-          echo "===== BUILD FINISHED ====="
+          BUILD_RC=$?
+          set -e
+          cleanup_monitor
+          trap - EXIT
+
+          echo "===== BUILD EXIT CODE=$BUILD_RC ====="
           date -u
+          echo "===== FINAL RESOURCE STATE ====="
           df -h "$RUNNER_TEMP"
           free -h
+          for f in /sys/fs/cgroup/memory.events /sys/fs/cgroup/memory/memory.oom_control; do
+            if [ -r "$f" ]; then echo "--- $f"; cat "$f"; fi
+          done
+          exit "$BUILD_RC"
 
       - name: Verify generated kernel outputs
         if: success()
