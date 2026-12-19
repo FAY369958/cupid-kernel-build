@@ -69,6 +69,20 @@ jobs:
             awk 'BEGIN { total=0; nonzero=0; zero=0 } NF>=3 { total++; if ($1 ~ /^0x0+$/) zero++; else nonzero++ } END { printf "TOTAL=%d NONZERO_CRC=%d ZERO_CRC=%d\n", total, nonzero, zero }' "$KDIR/Module.symvers"
           } 2>&1 | tee -a "$REPORT"
 
+          {
+            echo
+            echo "===== CONFIG CONSISTENCY ====="
+            for f in "$KDIR/.config" "$KDIR/include/config/auto.conf" "$KDIR/include/generated/autoconf.h"; do
+              echo "--- $f"
+              if [ -s "$f" ]; then grep -E 'MODVERSIONS|MODULE_REL_CRCS|EXTENDED_MODVERSIONS' "$f" || true; else echo MISSING_OR_EMPTY; fi
+            done
+            echo
+            echo "===== KERNEL SYMBOL CRC SPOT CHECK ====="
+            for sym in module_layout memset memcpy memmove printk __stack_chk_fail; do
+              awk -v s="$sym" '$2==s {print}' "$KDIR/Module.symvers"
+            done
+          } 2>&1 | tee -a "$REPORT"
+
           make -C "$KDIR" \
             M="$SRC/vendor" \
             LKM4CTR_LOG_DMESG=y \
