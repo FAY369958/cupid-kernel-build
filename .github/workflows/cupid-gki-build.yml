@@ -332,15 +332,12 @@ jobs:
           device.name2=2201123C
           '; }
 
-          SLOT_SUFFIX="$(getprop ro.boot.slot_suffix)";
-          case "$SLOT_SUFFIX" in
-            _a|_b) ;;
-            *) echo "Unsupported or missing active slot suffix: $SLOT_SUFFIX"; exit 1 ;;
-          esac;
-          BLOCK="/dev/block/by-name/boot$SLOT_SUFFIX";
-          IS_SLOT_DEVICE=0;
-          RAMDISK_COMPRESSION=auto;
-          PATCH_VBMETA_FLAG=0;
+          # AnyKernel3 uses lowercase configuration variables. Let it resolve
+          # the active A/B slot from the standard unsuffixed boot partition.
+          block=/dev/block/by-name/boot;
+          is_slot_device=1;
+          ramdisk_compression=auto;
+          patch_vbmeta_flag=0;
 
           . tools/ak3-core.sh;
 
