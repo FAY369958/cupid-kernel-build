@@ -321,9 +321,22 @@ jobs:
             echo "::error::Kernel image conversion produced no output."
             exit 1
           fi
+          case "$(basename "$KERNEL_PAYLOAD")" in
+            Image.gz)
+              gzip -t "$KERNEL_PAYLOAD"
+              IMAGE_UNPACKED_BYTES="$(gzip -dc "$KERNEL_PAYLOAD" | wc -c)"
+              ;;
+            Image)
+              IMAGE_UNPACKED_BYTES="$(stat -c %s "$KERNEL_PAYLOAD")"
+              ;;
+            *)
+              echo "::error::Unexpected kernel payload filename."
+              exit 1
+              ;;
+          esac
           BOOT_PARTITION_BYTES=201326592
-          if [ "$IMAGE_BYTES" -ge "$BOOT_PARTITION_BYTES" ]; then
-            echo "::error::Kernel Image is too large for the 192 MiB stock boot partition."
+          if [ "$IMAGE_UNPACKED_BYTES" -ge "$BOOT_PARTITION_BYTES" ]; then
+            echo "::error::Unpacked kernel Image is too large for the 192 MiB stock boot partition."
             exit 1
           fi
           KERNEL_PAYLOAD="$(find "$AK3" -maxdepth 1 -type f \( -name 'Image' -o -name 'Image.gz' \) -print -quit)"
@@ -395,13 +408,18 @@ jobs:
           rm -rf "$VERIFY"
           mkdir -p "$VERIFY"
           unzip -q "$OUT" -d "$VERIFY"
-          for required in             "$VERIFY/LICENSE"             "$VERIFY/Image"             "$VERIFY/anykernel.sh"             "$VERIFY/tools/ak3-core.sh"             "$VERIFY/tools/magiskboot"             "$VERIFY/tools/busybox"             "$VERIFY/META-INF/com/google/android/update-binary"             "$VERIFY/META-INF/com/google/android/updater-script"; do
+          VERIFY_KERNEL="$VERIFY/$(basename "$KERNEL_PAYLOAD")"
+          for required in             "$VERIFY/LICENSE"             "$VERIFY_KERNEL"             "$VERIFY/anykernel.sh"             "$VERIFY/tools/ak3-core.sh"             "$VERIFY/tools/magiskboot"             "$VERIFY/tools/busybox"             "$VERIFY/META-INF/com/google/android/update-binary"             "$VERIFY/META-INF/com/google/android/updater-script"; do
             test -s "$required" || { echo "::error::Recovery ZIP is missing required file: $required"; exit 1; }
           done
           for executable in             "$VERIFY/anykernel.sh"             "$VERIFY/tools/ak3-core.sh"             "$VERIFY/tools/magiskboot"             "$VERIFY/tools/busybox"             "$VERIFY/META-INF/com/google/android/update-binary"; do
             test -x "$executable" || { echo "::error::Recovery ZIP lost executable permission: $executable"; exit 1; }
           done
-          cmp -s "$VERIFY/Image" "$AK3/Image"
+          cmp -s "$VERIFY_KERNEL" "$KERNEL_PAYLOAD"
+          if find "$VERIFY" -maxdepth 2 -type f \\( -name 'boot*.img' -o -name 'vendor_boot*.img' -o -name 'dtbo*.img' -o -name 'vbmeta*.img' \\) -print -quit | grep -q .; then
+            echo "::error::Recovery ZIP unexpectedly contains a prebuilt partition image."
+            exit 1
+          fi
           bash -n "$VERIFY/anykernel.sh"
           bash -n "$VERIFY/tools/ak3-core.sh"
           grep -Fqx 'BLOCK=boot;' "$VERIFY/anykernel.sh"
