@@ -104,53 +104,6 @@ jobs:
           print("PASS: all pinned manifest projects synced.", flush=True)
           PY
 
-      - name: Apply monitor raw-TX patch to qcacld
-        shell: bash
-        run: |
-          set -euo pipefail
-          SRC="$RUNNER_TEMP/cupid-source"
-          QCACLD="$SRC/vendor/qcom/opensource/wlan/qcacld-3.0"
-          PATCH_FILE="$GITHUB_WORKSPACE/patches/0001-monitor-raw-tx.patch"
-          test -f "$PATCH_FILE"
-          test -f "$QCACLD/core/hdd/src/wlan_hdd_main.c"
-          # The injection code only exists when monitor mode support is compiled in.
-          grep -q 'CONFIG_FEATURE_MONITOR_MODE_SUPPORT := y' "$QCACLD/configs/default_defconfig"
-          grep -q 'include $(WLAN_ROOT)/configs/default_defconfig' "$QCACLD/configs/qca6490_defconfig"
-          cd "$QCACLD"
-          git apply -p1 --check "$PATCH_FILE"
-          git apply -p1 "$PATCH_FILE"
-          grep -q 'hdd_mon_hard_start_xmit' core/hdd/src/wlan_hdd_main.c
-          grep -q 'htt_cmn_pkt_type_raw' core/hdd/src/wlan_hdd_main.c
-          grep -q 'cdp_tx_send_exc' core/hdd/src/wlan_hdd_main.c
-          grep -q '\.ndo_start_xmit = hdd_mon_hard_start_xmit' core/hdd/src/wlan_hdd_main.c
-          git --no-pager diff --stat
-          echo "PASS: monitor raw-TX patch applied; FEATURE_MONITOR_MODE_SUPPORT is enabled for qca6490."
-
-      - name: Set Cupid boot image header to the inspected v4 layout
-        shell: bash
-        run: |
-          set -euo pipefail
-          SRC="$RUNNER_TEMP/cupid-source"
-          CONFIG="$SRC/kernel_platform/msm-kernel/build.config.msm.cupid"
-          test -f "$CONFIG"
-          COUNT="$(grep -c '^BOOT_IMAGE_HEADER_VERSION=' "$CONFIG" || true)"
-          if [ "$COUNT" -ne 1 ]; then
-            echo "::error::Expected exactly one BOOT_IMAGE_HEADER_VERSION setting in $CONFIG; found $COUNT."
-            exit 1
-          fi
-          if ! grep -qx 'BOOT_IMAGE_HEADER_VERSION=3' "$CONFIG"; then
-            echo "::error::Unexpected Cupid boot header setting; refusing to overwrite an unknown value."
-            grep -n '^BOOT_IMAGE_HEADER_VERSION=' "$CONFIG" || true
-            exit 1
-          fi
-          sed -i 's/^BOOT_IMAGE_HEADER_VERSION=3$/BOOT_IMAGE_HEADER_VERSION=4/' "$CONFIG"
-          grep -qx 'BOOT_IMAGE_HEADER_VERSION=4' "$CONFIG"
-          echo "PASS: Cupid build config now requests boot/vendor_boot header v4."
-          TMP="$(mktemp -d)"
-          trap 'rm -rf "$TMP"' EXIT
-          touch "$TMP/boot.img" "$TMP/vendor_boot.img"
-          find "$TMP" -maxdepth 1 -type f \( -name 'boot.img' -o -name 'vendor_boot.img' \) -print | sort
-
       - name: Validate Cupid GKI build entrypoint
         shell: bash
         run: |
@@ -219,50 +172,8 @@ jobs:
           fi
           cp "$IMAGE" "$PACKAGE/$(basename "$IMAGE")"
 
-          # Collect boot images emitted by build.sh, separate from GKI Image dist.
-          BOOT_IMAGE="$BOOT_DIST/boot.img"
-          VENDOR_BOOT_IMAGE="$BOOT_DIST/vendor_boot.img"
-          for image in "$BOOT_IMAGE" "$VENDOR_BOOT_IMAGE"; do
-            if [ ! -s "$image" ]; then
-              echo "::error::Required generated image missing or empty: $image"
-              find "$ROOT/out/msm-kernel-cupid" -maxdepth 3 -type f \( -name 'boot.img' -o -name 'vendor_boot.img' \) -printf '%p %s bytes\n' 2>/dev/null || true
-              exit 1
-            fi
-          done
-          install -D "$BOOT_IMAGE" "$PACKAGE/boot-images/boot.img"
-          install -D "$VENDOR_BOOT_IMAGE" "$PACKAGE/boot-images/vendor_boot.img"
-
-          # Validate magic, v4 header, and capacities observed on the target phone.
-          python3 - "$BOOT_IMAGE" "$VENDOR_BOOT_IMAGE" <<'PY'
-          import os
-          import struct
-          import sys
-
-          checks = [
-              (sys.argv[1], b"ANDROID!", 40, 201326592, "boot.img"),
-              (sys.argv[2], b"VNDRBOOT", 8, 100663296, "vendor_boot.img"),
-          ]
-          failed = False
-          for path, magic, offset, capacity, label in checks:
-              size = os.path.getsize(path)
-              with open(path, "rb") as f:
-                  header = f.read(64)
-              if header[:len(magic)] != magic:
-                  print(f"FAIL {label}: unexpected magic {header[:8].hex()}")
-                  failed = True
-                  continue
-              version = struct.unpack_from("<I", header, offset)[0]
-              print(f"{label}: header_version={version}; size={size}; partition_capacity={capacity}")
-              if version != 4:
-                  print(f"FAIL {label}: expected v4 based on the phone's inspected partition headers")
-                  failed = True
-              if size <= 0 or size > capacity:
-                  print(f"FAIL {label}: invalid size for target partition")
-                  failed = True
-          if failed:
-              raise SystemExit(1)
-          print("PASS: boot image headers and partition capacities validated.")
-          PY
+          # Do not package generated boot/vendor_boot: build output has not been proven to preserve the target ROM boot chain.
+          # This artifact is a kernel/module build bundle only, not a flashable boot ZIP.
 
           while IFS= read -r -d "" cfg; do
             rel="${cfg#"$ROOT/out/"}"
@@ -282,12 +193,7 @@ jobs:
           done < <(find "$PRODUCT" -type d -path '*/qcacld-3.0/.qca6490' -prune -o -type f \( -name '*.dtb' -o -name '*.dtbo' \) -print0)
           QCA_MODULE="$PRODUCT/obj/DLKM_OBJ/vendor/qcom/opensource/wlan/qcacld-3.0/.qca6490/qca6490.ko"
           if [ ! -s "$QCA_MODULE" ]; then echo "::error::Cupid QCA6490 module was not built at $QCA_MODULE."; exit 1; fi
-          # Fail fast if the monitor raw-TX code did not survive compilation/LTO.
-          if ! strings "$QCA_MODULE" | grep -q 'failed to switch vdev to raw tx encap'; then
-            echo "::error::Patched monitor raw-TX code is missing from the built qca6490.ko."
-            exit 1
-          fi
-          echo "PASS: monitor raw-TX injection code is present in the built qca6490.ko."
+          echo "PASS: unmodified pinned QCA6490 driver module built. Monitor/TX patch is intentionally disabled for this build."
           QCA_PACKAGED="$PACKAGE/modules/qca6490.ko"
           install -D "$QCA_MODULE" "$QCA_PACKAGED"
           QCA_UNSTRIPPED_SIZE="$(stat -c %s "$QCA_PACKAGED")"
@@ -319,23 +225,6 @@ jobs:
           echo "===== PACKAGED MODULE INVENTORY =====" | tee "$REPORT/module-inventory.txt"
           find "$PACKAGE/modules" -type f -name '*.ko' -printf '%f %p\n' | sort | tee -a "$REPORT/module-inventory.txt"
           find "$PACKAGE" -type f -printf '%P %s bytes\n' | sort | tee "$REPORT/package-files.txt"
-      - name: Package recovery-flashable kernel zip
-        if: success()
-        shell: bash
-        run: |
-          set -euo pipefail
-          REPORT="$RUNNER_TEMP/cupid-build-report"
-          PKG="$REPORT/kernel-package"
-          test -s "$PKG/boot-images/boot.img"
-          test -s "$PKG/boot-images/vendor_boot.img"
-          test -s "$PKG/modules/qca6490.ko"
-          # 完整内核刷机包: boot.img + vendor_boot.img + 监听注入版 Wi-Fi 驱动
-          bash "$GITHUB_WORKSPACE/recovery/mk-recovery-zip.sh" \
-            "$PKG/boot-images/boot.img" \
-            "$PKG/boot-images/vendor_boot.img" \
-            "$PKG/modules/qca6490.ko" \
-            "$REPORT/cupid-kernel-monitor-inject-recovery.zip"
-
       - name: Upload Cupid GKI build artifacts
         if: always()
         uses: actions/upload-artifact@v4
