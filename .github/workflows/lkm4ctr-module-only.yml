@@ -66,7 +66,7 @@ jobs:
             fi
             echo
             echo "===== DDK SYMBOL CRC COUNTS ====="
-            awk 'BEGIN { total=0; nonzero=0; zero=0 } NF>=3 { total++; if ($1 ~ /^0x0+$/) zero++; else nonzero++ } END { printf "TOTAL=%d NONZERO_CRC=%d ZERO_CRC=%d\\n", total, nonzero, zero }' "$KDIR/Module.symvers"
+            awk 'BEGIN { total=0; nonzero=0; zero=0 } NF>=3 { total++; if ($1 ~ /^0x0+$/) zero++; else nonzero++ } END { printf "TOTAL=%d NONZERO_CRC=%d ZERO_CRC=%d\n", total, nonzero, zero }' "$KDIR/Module.symvers"
           } 2>&1 | tee -a "$REPORT"
 
           make -C "$KDIR" \
@@ -103,7 +103,7 @@ jobs:
           } 2>&1 | tee -a "$REPORT"
 
           VERS_SIZE=$("$READELF" -SW "$OUT/lkm4ctr.ko" | awk '$2=="__versions" {print $6; exit}')
-          echo "MODULE_VERSIONS_SECTION_SIZE_HEX=\${VERS_SIZE:-MISSING}" | tee -a "$REPORT"
+          echo "MODULE_VERSIONS_SECTION_SIZE_HEX=${VERS_SIZE:-MISSING}" | tee -a "$REPORT"
           if [ -z "$VERS_SIZE" ] || [ "$VERS_SIZE" = "000000" ] || [ "$VERS_SIZE" = "00000000" ]; then
             echo "FAIL-CLOSED: __versions is absent or empty; refusing to label this module ABI-audited." | tee -a "$REPORT"
             exit 1
