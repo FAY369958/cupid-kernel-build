@@ -369,6 +369,7 @@ jobs:
           # variables, loses active-slot selection, or starts writing another
           # partition. These checks do not execute the flashing script.
           bash -n "$AK3/anykernel.sh"
+          bash -n "$AK3/tools/ak3-core.sh"
           grep -Fqx 'BLOCK=boot;' "$AK3/anykernel.sh"
           grep -Fqx 'IS_SLOT_DEVICE=1;' "$AK3/anykernel.sh"
           grep -Fqx 'SLOT_SELECT=active;' "$AK3/anykernel.sh"
@@ -378,7 +379,7 @@ jobs:
             echo "::error::AnyKernel3 installer contains an invalid lowercase configuration variable."
             exit 1
           fi
-          if grep -Eq '^[[:space:]]*(flash_generic|write_boot)[[:space:]]*;' "$AK3/anykernel.sh"; then
+          if grep -Eq '^[[:space:]]*(flash_generic|write_boot)([[:space:]]|;)' "$AK3/anykernel.sh"; then
             echo "::error::Kernel-only installer unexpectedly requests a generic or multi-partition flash."
             exit 1
           fi
@@ -402,6 +403,7 @@ jobs:
           done
           cmp -s "$VERIFY/Image" "$AK3/Image"
           bash -n "$VERIFY/anykernel.sh"
+          bash -n "$VERIFY/tools/ak3-core.sh"
           grep -Fqx 'BLOCK=boot;' "$VERIFY/anykernel.sh"
           grep -Fqx 'IS_SLOT_DEVICE=1;' "$VERIFY/anykernel.sh"
           grep -Fqx 'SLOT_SELECT=active;' "$VERIFY/anykernel.sh"
