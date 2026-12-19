@@ -158,6 +158,12 @@ jobs:
             if [ -r "$f" ]; then echo "--- $f"; cat "$f"; fi
           done
 
+          # Keep telemetry in the artifact collection directory as well as
+          # streaming it to the Actions log. Create it before starting the monitor.
+          REPORT="$RUNNER_TEMP/cupid-build-report"
+          mkdir -p "$REPORT"
+          RESOURCE_LOG="$REPORT/cupid-lto-resource.log"
+
           # Stream lightweight telemetry while the FULL-LTO linker runs.
           # This is deliberately inside the build step: a runner shutdown may
           # prevent later if: always() steps from executing.
@@ -179,7 +185,7 @@ jobs:
               sleep 20
             done
           }
-          resource_monitor | tee -a "$RUNNER_TEMP/cupid-lto-resource.log" &
+          resource_monitor | tee -a "$RESOURCE_LOG" &
           MONITOR_PID=$!
           cleanup_monitor() {
             kill "$MONITOR_PID" 2>/dev/null || true
