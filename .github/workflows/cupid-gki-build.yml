@@ -205,23 +205,16 @@ jobs:
           REPORT="$RUNNER_TEMP/cupid-build-report"
           PACKAGE="$REPORT/kernel-package"
           mkdir -p "$REPORT" "$PACKAGE/modules" "$PACKAGE/dtbs" "$REPORT/configs"
-          echo "===== VERIFY FULL LTO CONFIG ====="
+          echo "===== REPORT UPSTREAM LTO CONFIG ====="
           KERNEL_CONFIG="$ROOT/out/msm-kernel-cupid/msm-kernel/.config"
           COMMON_CONFIG="$ROOT/out/msm-kernel-cupid/gki_kernel/common/.config"
           for cfg in "$KERNEL_CONFIG" "$COMMON_CONFIG"; do
             test -s "$cfg" || { echo "::error::Missing generated kernel config: $cfg"; exit 1; }
-            grep -Fqx 'CONFIG_LTO_CLANG_FULL=y' "$cfg" || {
-              echo "::error::Generated config does not enable FULL LTO: $cfg"
-              grep -E '^CONFIG_LTO_CLANG_(FULL|THIN)=' "$cfg" || true
-              exit 1
-            }
-            if grep -Fqx 'CONFIG_LTO_CLANG_THIN=y' "$cfg"; then
-              echo "::error::Generated config still enables THIN LTO: $cfg"
-              exit 1
-            fi
+            echo "--- $cfg"
+            grep -E '^CONFIG_LTO_CLANG_(FULL|THIN)=' "$cfg" || true
           done
-          printf '%s\n' "$KERNEL_CONFIG" "$COMMON_CONFIG" | tee "$REPORT/full-lto-configs.txt"
-          echo "PASS: generated kernel configs use FULL LTO."
+          printf '%s\\n' "$KERNEL_CONFIG" "$COMMON_CONFIG" | tee "$REPORT/lto-configs.txt"
+          echo "INFO: LTO mode is determined by the pinned upstream build defaults; this workflow does not override it."
           {
             echo "Cupid GKI build command returned successfully."
             echo "UTC: $(date -u +%FT%TZ)"
